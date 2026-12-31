@@ -20,7 +20,13 @@ impl Drop for Reader {
 }
 
 unsafe extern "C" {
-    fn antares_pigzpp(input: isize, output: isize, level: c_int, threads: c_int) -> c_int;
+    fn antares_pigzpp(
+        input: isize,
+        output: isize,
+        level: c_int,
+        threads: c_int,
+        ignore_crc: c_int,
+    ) -> c_int;
     fn antares_zip_write(
         path: *const c_char,
         entries: *const ZipInput,
@@ -30,7 +36,13 @@ unsafe extern "C" {
     ) -> c_int;
     fn antares_zip_open(path: *const c_char, count: usize) -> *mut c_void;
     fn antares_zip_close(reader: *mut c_void);
-    fn antares_zip_read(reader: *mut c_void, index: usize, output: isize, limit: u64) -> c_int;
+    fn antares_zip_read(
+        reader: *mut c_void,
+        index: usize,
+        output: isize,
+        limit: u64,
+        ignore_crc: c_int,
+    ) -> c_int;
 }
 
 fn string(s: &str) -> AResult<CString> {
@@ -89,6 +101,7 @@ fn zip_extract(
     if reader.0.is_null() {
         return fail("archive.could_not_read_the_archive_contents");
     }
+    let ignore_crc = c_int::from(behavior().allow_crc_errors);
     let mut selection = Selection::new(items);
     for (index, item) in listing.entries.iter().enumerate() {
         if job.is_some_and(Job::is_cancelled) {
@@ -108,7 +121,8 @@ fn zip_extract(
         }
         write_file(&output, |file| {
             // Rust selects and opens the destination; C++ never handles archive paths on disk.
-            let status = unsafe { antares_zip_read(reader.0, index, raw(file), MEMBER_LIMIT) };
+            let status =
+                unsafe { antares_zip_read(reader.0, index, raw(file), MEMBER_LIMIT, ignore_crc) };
             if status == -2 {
                 return fail("archive.crc_error");
             }
@@ -149,10 +163,12 @@ fn decode<T>(
 ) -> AResult<T> {
     let file = File::open(path).map_err(archive_io_error)?;
     let (mut reader, writer) = std::io::pipe().map_err(archive_io_error)?;
+    let ignore_crc = c_int::from(behavior().allow_crc_errors);
     std::thread::scope(|scope| {
         // SAFETY: both owned descriptors remain open until the synchronous call returns.
-        let decoder =
-            scope.spawn(move || unsafe { antares_pigzpp(raw(&file), raw(&writer), -1, 1) });
+        let decoder = scope.spawn(move || unsafe {
+            antares_pigzpp(raw(&file), raw(&writer), -1, 1, ignore_crc)
+        });
         let result = consume(&mut reader).and_then(|value| {
             // Read past TAR's end marker so pigzpp can validate the gzip trailer.
             let mut buffer = [0; 65536];
@@ -218,7 +234,7 @@ impl Backend for Pigzpp {
             std::thread::scope(|scope| {
                 // SAFETY: Rust owns both handles for the lifetime of the encoder.
                 let encoder = scope.spawn(move || unsafe {
-                    antares_pigzpp(raw(&reader), raw(&output), level, threads() as i32)
+                    antares_pigzpp(raw(&reader), raw(&output), level, threads() as i32, 0)
                 });
                 let result = tar::write_tar_contents(&mut writer, c.entries);
                 drop(writer);

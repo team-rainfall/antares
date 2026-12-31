@@ -965,8 +965,10 @@ fn extract_trailing_slash_file(
                 }
                 if let Some(index) = found {
                     write_file(output, |out| {
+                        let options = zip::ZipReadOptions::new()
+                            .ignore_crc32(behavior().allow_crc_errors);
                         let mut entry = archive
-                            .by_index(index)
+                            .by_index_with_options(index, options)
                             .map_err(|error| ArchiveError::new(error.to_string()))?;
                         let mut writer = JobWriter { inner: out, job };
                         std::io::copy(&mut entry, &mut writer).map_err(archive_io_error)?;

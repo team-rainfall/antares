@@ -620,7 +620,7 @@ struct ZipReader::Impl {
             index[arc.entries[i].name] = i;
     }
 
-    std::vector<uint8_t> read_entry(const EntryInfo& e) const {
+    std::vector<uint8_t> read_entry(const EntryInfo& e, bool verify_crc) const {
         uint64_t data_off = member_data_offset(src, e);
         std::vector<uint8_t> comp = src.read_at(data_off, static_cast<size_t>(e.compressed_size));
         std::vector<uint8_t> out;
@@ -631,7 +631,7 @@ struct ZipReader::Impl {
         } else {
             throw std::runtime_error("zip: unsupported compression method for '" + e.name + "'");
         }
-        if (crc_of(out.data(), out.size()) != e.crc32)
+        if (verify_crc && crc_of(out.data(), out.size()) != e.crc32)
             throw std::runtime_error("zip: CRC mismatch for '" + e.name + "'");
         return out;
     }
@@ -682,20 +682,20 @@ std::vector<uint8_t> ZipReader::read(const std::string& name) const {
     auto it = p_->index.find(normalize_name(name));
     if (it == p_->index.end())
         throw std::runtime_error("zip: no such member '" + name + "'");
-    return p_->read_entry(p_->arc.entries[it->second]);
+    return p_->read_entry(p_->arc.entries[it->second], true);
 }
 
-std::vector<uint8_t> ZipReader::read(size_t index) const {
+std::vector<uint8_t> ZipReader::read(size_t index, bool verify_crc) const {
     if (index >= p_->arc.entries.size())
         throw std::runtime_error("zip: member index out of range");
-    return p_->read_entry(p_->arc.entries[index]);
+    return p_->read_entry(p_->arc.entries[index], verify_crc);
 }
 
 std::string ZipReader::testzip() const {
     for (const auto& e : p_->arc.entries) {
         if (e.is_dir) continue;
         try {
-            p_->read_entry(e);
+            p_->read_entry(e, true);
         } catch (...) {
             return e.name;
         }
@@ -717,7 +717,7 @@ std::string ZipReader::extract(const std::string& name, const std::string& dest_
     size_t slash = target.find_last_of('/');
     if (slash != std::string::npos) make_dirs(target.substr(0, slash));
 
-    std::vector<uint8_t> data = p_->read_entry(e);
+    std::vector<uint8_t> data = p_->read_entry(e, true);
     int fd = platform::open(target.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0)
         throw std::runtime_error("zip: cannot write '" + target + "': " + std::strerror(errno));

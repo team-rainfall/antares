@@ -28,11 +28,13 @@ struct Descriptor {
 };
 }
 
-extern "C" int antares_pigzpp(intptr_t input, intptr_t output, int level, int threads) noexcept {
+extern "C" int antares_pigzpp(intptr_t input, intptr_t output, int level, int threads,
+                               int ignore_crc) noexcept {
     try {
         Descriptor in(input, false), out(output, true);
         if (in.fd < 0 || out.fd < 0) return -1;
         pigzpp::Config config;
+        config.ignore_crc = ignore_crc != 0;
         if (level < 0) {
             // Rust consumes the pipe concurrently. Keep writes on this thread so
             // cancellation (a closed reader) is caught by this exception boundary.
@@ -84,13 +86,13 @@ extern "C" ZipReader *antares_zip_open(const char *path, size_t count) noexcept 
 extern "C" void antares_zip_close(ZipReader *reader) noexcept { delete reader; }
 
 extern "C" int antares_zip_read(ZipReader *reader, size_t index, intptr_t output,
-                                uint64_t limit) noexcept {
+                                uint64_t limit, int ignore_crc) noexcept {
     try {
         const auto &e = reader->entries().at(index);
         if (e.uncompressed_size > limit || e.compressed_size > limit) return -1;
         Descriptor out(output, true);
         if (out.fd < 0) return -1;
-        auto data = reader->read(index);
+        auto data = reader->read(index, ignore_crc == 0);
         if (data.size() != e.uncompressed_size) return -1;
         if (!data.empty()) pigzpp::writen(out.fd, data.data(), data.size());
         return 0;

@@ -450,7 +450,7 @@ void Decompressor::infchk(int in_fd, int out_fd) {
                     reader.get4(); // skip high word
                 }
             }
-            if (hdr.zip_crc != ctx.out_check)
+            if (hdr.zip_crc != ctx.out_check && !cfg_.ignore_crc)
                 throw std::runtime_error("corrupted: crc32 mismatch");
             if ((hdr.zip_clen & LOW32) != (clen & LOW32) ||
                 (hdr.zip_ulen & LOW32) != (ctx.out_tot & LOW32))
@@ -472,7 +472,7 @@ void Decompressor::infchk(int in_fd, int out_fd) {
             unsigned long len = reader.get4();
             if (reader.eof())
                 throw std::runtime_error("corrupted: missing trailer");
-            if (check != ctx.out_check)
+            if (check != ctx.out_check && !cfg_.ignore_crc)
                 throw std::runtime_error("corrupted: crc32 mismatch");
             if (len != (ctx.out_tot & LOW32))
                 throw std::runtime_error("corrupted: length mismatch");

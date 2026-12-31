@@ -673,6 +673,134 @@ fn crc_error_access_option_and_trailing_slash_behavior() {
 }
 
 #[test]
+fn crc_error_access_option_works_across_zip_backends() {
+    let fx = Fixture::new();
+    let content = b"damaged CRC stream payload\n".repeat(512);
+    fs::write(fx.p("src/crc.txt"), &content).unwrap();
+    let archive = fx.p("crc-deflated.zip");
+    let result = run(json!({
+        "operation": "create", "archive": archive, "format": "zip",
+        "paths": [fx.p("src/crc.txt")], "compressionLevel": 6
+    }));
+    assert!(result.get("error").is_none(), "{result}");
+    let mut bytes = fs::read(&archive).unwrap();
+    let local = bytes
+        .windows(4)
+        .position(|window| window == b"PK\x03\x04")
+        .unwrap();
+    let central = bytes
+        .windows(4)
+        .position(|window| window == b"PK\x01\x02")
+        .unwrap();
+    bytes[local + 14] ^= 0xff;
+    bytes[central + 16] ^= 0xff;
+    fs::write(&archive, &bytes).unwrap();
+
+    let all = [
+        "rust-zip",
+        "rust-tar",
+        "sevenz-turbo",
+        "rar-rs",
+        "pigzpp",
+        "arcmax",
+        "xp3",
+        "appimage",
+        "flatpak",
+        "libarchive",
+        "sevenzip",
+    ];
+    let mut backends = vec!["rust-zip", "pigzpp", "libarchive"];
+    if !cfg!(target_os = "windows") {
+        backends.push("sevenzip");
+    }
+    for backend in backends {
+        let disabled: Vec<_> = all.iter().copied().filter(|id| *id != backend).collect();
+        let items = json!([{"fullPath": "crc.txt", "isDirectory": false}]);
+        let denied_dest = fx.p(&format!("denied-{backend}"));
+        fs::create_dir_all(&denied_dest).unwrap();
+        let denied = run(json!({
+            "operation": "extract", "archive": archive, "allowCrcErrors": false,
+            "backendOrder": [backend], "disabledBackends": disabled,
+            "items": items, "destination": denied_dest
+        }));
+        assert!(denied.get("error").is_some(), "{backend}: {denied}");
+
+        let allowed_dest = fx.p(&format!("allowed-{backend}"));
+        fs::create_dir_all(&allowed_dest).unwrap();
+        let allowed = run(json!({
+            "operation": "extract", "archive": archive, "allowCrcErrors": true,
+            "backendOrder": [backend], "disabledBackends": disabled,
+            "items": items, "destination": allowed_dest
+        }));
+        assert!(allowed.get("error").is_none(), "{backend}: {allowed}");
+        assert_eq!(
+            fs::read(Path::new(&allowed_dest).join("crc.txt")).unwrap(),
+            content,
+            "{backend}"
+        );
+
+        let tested = run(json!({
+            "operation": "test", "archive": archive, "allowCrcErrors": true,
+            "backendOrder": [backend], "disabledBackends": disabled
+        }));
+        assert_eq!(tested["ok"], false, "{backend}: {tested}");
+        assert_eq!(tested["errors"][0]["kind"], "crc", "{backend}: {tested}");
+    }
+}
+
+#[test]
+fn crc_error_access_option_works_for_pigzpp_gzip_streams() {
+    let fx = Fixture::new();
+    let archive = fx.p("crc.tar.gz");
+    let result = run(json!({
+        "operation": "create", "archive": archive, "format": "tar.gz",
+        "paths": [fx.p("src/a.txt")]
+    }));
+    assert!(result.get("error").is_none(), "{result}");
+    let mut bytes = fs::read(&archive).unwrap();
+    let crc_offset = bytes.len() - 8;
+    bytes[crc_offset] ^= 0xff;
+    fs::write(&archive, &bytes).unwrap();
+
+    let all = [
+        "rust-zip",
+        "rust-tar",
+        "sevenz-turbo",
+        "rar-rs",
+        "pigzpp",
+        "arcmax",
+        "xp3",
+        "appimage",
+        "flatpak",
+        "libarchive",
+        "sevenzip",
+    ];
+    let disabled: Vec<_> = all.iter().copied().filter(|id| *id != "pigzpp").collect();
+    let items = json!([{"fullPath": "a.txt", "isDirectory": false}]);
+    let denied_dest = fx.p("denied-gzip");
+    fs::create_dir_all(&denied_dest).unwrap();
+    let denied = run(json!({
+        "operation": "extract", "archive": archive, "allowCrcErrors": false,
+        "backendOrder": ["pigzpp"], "disabledBackends": disabled,
+        "items": items, "destination": denied_dest
+    }));
+    assert!(denied.get("error").is_some(), "{denied}");
+
+    let allowed_dest = fx.p("allowed-gzip");
+    fs::create_dir_all(&allowed_dest).unwrap();
+    let allowed = run(json!({
+        "operation": "extract", "archive": archive, "allowCrcErrors": true,
+        "backendOrder": ["pigzpp"], "disabledBackends": disabled,
+        "items": items, "destination": allowed_dest
+    }));
+    assert!(allowed.get("error").is_none(), "{allowed}");
+    assert_eq!(
+        fs::read(Path::new(&allowed_dest).join("a.txt")).unwrap(),
+        b"hello world"
+    );
+}
+
+#[test]
 fn progress_and_cancellation_during_staging() {
     let fx = Fixture::new();
     let archive = fx.p("large.zip");

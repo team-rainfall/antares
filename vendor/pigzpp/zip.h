@@ -112,7 +112,8 @@ public:
 
     // Extract and decompress a member to bytes.
     std::vector<uint8_t> read(const std::string& name) const;
-    std::vector<uint8_t> read(size_t index) const;
+    // Skip CRC32 verification when verify_crc is false.
+    std::vector<uint8_t> read(size_t index, bool verify_crc = true) const;
 
     // Verify all member CRCs. Returns the name of the first corrupt entry,
     // or an empty string if the whole archive is intact.

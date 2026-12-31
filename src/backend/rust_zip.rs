@@ -682,10 +682,11 @@ fn decode(listing: &Listing, items: &[Value], destination: &str, job: Option<&Jo
         if let Some(job) = job {
             job.set_label(path);
         }
+        let options = zip::ZipReadOptions::new().ignore_crc32(allow_crc);
         let mut entry = archive
             .by_index_data(index)
             .map_err(zip_error)?
-            .with_reader(source, Default::default())
+            .with_reader(source, options)
             .map_err(zip_error)?;
         write_file(output, |inner| {
             match std::io::copy(&mut entry, &mut JobWriter { inner, job }) {

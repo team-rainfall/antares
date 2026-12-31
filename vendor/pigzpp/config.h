@@ -104,6 +104,9 @@ struct Config {
     // Force overwrite, compress links, output to terminal.
     bool force = false;
 
+    // Skip gzip/zip CRC32 mismatch checks while decompressing.
+    bool ignore_crc = false;
+
     // Write output to stdout.
     bool pipeout = false;
 
