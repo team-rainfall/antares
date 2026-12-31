@@ -42,6 +42,7 @@ Item {
     signal activateRequested()
     signal contextMenuRequested(real x, real y, string fullPath)
     signal previewsRequested(string entriesJson)
+    signal dragOutRequested(var paths)
 
     readonly property var allColumns: [
         { key: "name", label: "main.name", width: 320, right: false },
@@ -565,6 +566,7 @@ Item {
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                 preventStealing: true
                 property bool dragSelecting: false
+                property bool dragOutStarted: false
                 property bool suppressClick: false
                 property int dragStartIndex: -1
                 property real dragStartX: 0
@@ -572,6 +574,7 @@ Item {
                 property var dragBaseSelection: []
                 onPressed: function(mouse) {
                     dragSelecting = false;
+                    dragOutStarted = false;
                     suppressClick = false;
                     if (mouse.button !== Qt.LeftButton) {
                         dragStartIndex = -1;
@@ -586,11 +589,17 @@ Item {
                 onPositionChanged: function(mouse) {
                     if (!pressed || dragStartIndex < 0) return;
                     var point = mapToItem(table, mouse.x, mouse.y);
-                    if (!dragSelecting) {
+                    if (!dragSelecting && !dragOutStarted) {
                         if (Math.abs(point.x - dragStartX) < 4 && Math.abs(point.y - dragStartY) < 4) return;
-                        dragSelecting = true;
                         suppressClick = true;
+                        if (table.selectedPaths.indexOf(rowItem.modelData.fullPath) >= 0) {
+                            dragOutStarted = true;
+                            table.dragOutRequested(table.selectedPaths.slice());
+                            return;
+                        }
+                        dragSelecting = true;
                     }
+                    if (!dragSelecting) return;
                     var listPoint = mapToItem(list, mouse.x, mouse.y);
                     var target = Math.floor((listPoint.y + list.contentY) / table.rowHeight);
                     target = Math.max(0, Math.min(table.rows.length - 1, target));
@@ -601,6 +610,7 @@ Item {
                 }
                 onCanceled: {
                     dragSelecting = false;
+                    dragOutStarted = false;
                     dragStartIndex = -1;
                 }
                 onClicked: function(mouse) {

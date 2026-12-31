@@ -749,6 +749,18 @@ ApplicationWindow {
         var items = selectedItems();
         if (items.length > 0) stageSelection(true, items, null);
     }
+    function startDragOut(paths) {
+        if (!paths || paths.length === 0 || App.busy) return;
+        var items = [];
+        for (var i = 0; i < rows.length; ++i) {
+            if (paths.indexOf(rows[i].fullPath) >= 0) items.push(rows[i].entry);
+        }
+        if (items.length === 0) return;
+        doRequest("drag-out", { operation: "stage", archive: App.archive, items: items }, function(response) {
+            var staged = response.paths || [];
+            if (staged.length > 0) App.start_file_drag(JSON.stringify(staged));
+        }, t("main.could_not_drag_item_out"));
+    }
     function pasteFiles() {
         var paths = [];
         try { paths = JSON.parse(App.clipboard_paths() || "[]"); } catch (error) { paths = []; }
@@ -1309,6 +1321,7 @@ ApplicationWindow {
                         onActivateRequested: root.activateSelection()
                         onContextMenuRequested: function(x, y, path) { rowMenu.popup() }
                         onPreviewsRequested: function(entriesJson) { root.requestPreviews(entriesJson); }
+                        onDragOutRequested: function(paths) { root.startDragOut(paths); }
                     }
 
                     Rectangle {

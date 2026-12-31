@@ -6,6 +6,7 @@
 // The frontend itself (windows, dialogs, models, workflows) lives in QML.
 QString antaresClipboardLocalPaths();
 void antaresSetClipboardPaths(const QString &pathsJson);
+void antaresStartFileDrag(const QString &pathsJson);
 void antaresInstallTableWheelFilter();
 void antaresInstallLogHandler();
 bool antaresVideoThumbnail(const QString &input, const QString &output);

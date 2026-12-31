@@ -22,6 +22,8 @@ pub mod ffi {
         fn antaresClipboardLocalPaths() -> QString;
         #[rust_name = "antares_set_clipboard_paths"]
         fn antaresSetClipboardPaths(paths_json: &QString);
+        #[rust_name = "antares_start_file_drag"]
+        fn antaresStartFileDrag(paths_json: &QString);
         #[rust_name = "antares_install_table_wheel_filter"]
         fn antaresInstallTableWheelFilter();
         #[rust_name = "antares_install_log_handler"]
@@ -102,6 +104,9 @@ pub mod ffi {
 
         #[qinvokable]
         fn set_clipboard_paths(self: &App, paths_json: &QString);
+
+        #[qinvokable]
+        fn start_file_drag(self: &App, paths_json: &QString);
 
         #[qinvokable]
         fn file_url(self: &App, path: &QString) -> QString;
@@ -402,6 +407,10 @@ impl ffi::App {
 
     fn set_clipboard_paths(&self, paths_json: &QString) {
         ffi::antares_set_clipboard_paths(paths_json);
+    }
+
+    fn start_file_drag(&self, paths_json: &QString) {
+        ffi::antares_start_file_drag(paths_json);
     }
 
     fn file_url(&self, path: &QString) -> QString {

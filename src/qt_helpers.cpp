@@ -2,6 +2,7 @@
 
 #include <QClipboard>
 #include <QDebug>
+#include <QDrag>
 #include <QEvent>
 #include <QFile>
 #include <QGuiApplication>
@@ -222,6 +223,40 @@ void antaresSetClipboardPaths(const QString &pathsJson)
     // so files copied from an archive can still be pasted in Explorer.
     OleFlushClipboard();
 #endif
+}
+
+void antaresStartFileDrag(const QString &pathsJson)
+{
+    const auto document = QJsonDocument::fromJson(pathsJson.toUtf8());
+    QList<QUrl> urls;
+    for (const auto &value : document.array()) {
+        const QString path = value.toString();
+        if (!path.isEmpty())
+            urls.append(QUrl::fromLocalFile(path));
+    }
+    if (urls.isEmpty())
+        return;
+    // The staging request is asynchronous; do not start a drag if the user
+    // already released the mouse button while files were being extracted.
+    if (!(QGuiApplication::mouseButtons() & Qt::LeftButton))
+        return;
+    QWindow *source = QGuiApplication::focusWindow();
+    if (!source) {
+        for (QWindow *window : QGuiApplication::topLevelWindows()) {
+            if (window && window->isVisible()) {
+                source = window;
+                break;
+            }
+        }
+    }
+    if (!source)
+        return;
+    auto *mime = new QMimeData;
+    mime->setUrls(urls);
+    mime->setData(QStringLiteral("application/x-kde-cutselection"), QByteArrayLiteral("0"));
+    QDrag drag(source);
+    drag.setMimeData(mime);
+    drag.exec(Qt::CopyAction, Qt::CopyAction);
 }
 
 
