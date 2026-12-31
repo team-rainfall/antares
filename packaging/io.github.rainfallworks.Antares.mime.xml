@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-xp3">
+    <comment>KiriKiri XP3 archive</comment>
+    <comment xml:lang="zh_CN">KiriKiri XP3 压缩包</comment>
+    <comment xml:lang="zh_TW">KiriKiri XP3 壓縮檔</comment>
+    <glob pattern="*.xp3"/>
+    <magic priority="60">
+      <match type="string" offset="0" value="XP3\r\n \n\x1a\x8b\x67"/>
+    </magic>
+  </mime-type>
+</mime-info>

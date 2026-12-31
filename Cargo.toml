@@ -1,0 +1,48 @@
+[package]
+name = "antares-core"
+version = "0.1.0"
+edition = "2021"
+description = "A simple archive manager with unique features."
+authors = ["Team Rainfall"]
+license = "GPL-3.0-only"
+exclude = ["/build", "/dist", "/target", "/.flatpak-builder", "/packaging/pkg", "/packaging/src"]
+
+[lib]
+name = "antares_core"
+crate-type = ["rlib"]
+
+[[bin]]
+name = "rainfall-antares"
+path = "src/main.rs"
+
+[dependencies]
+arcmax = { version = "0.3", default-features = false, features = ["deflate", "zstd", "lz4", "snappy", "brotli", "argon2"] }
+backhand = { version = "0.25.5", features = ["lzo"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+crc32fast = "1"
+cxx = "1.0"
+cxx-qt = "0.10"
+cxx-qt-lib = { version = "0.10", features = ["qt_gui", "qt_qml", "qt_quickcontrols"] }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+libc = "0.2"
+md-5 = "0.10"
+rar-rs = { version = "0.25", features = ["parallel"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha1 = "0.10"
+sha2 = "0.10"
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs", "deflate64"] }
+sevenz-turbo = { version = "0.31.10", default-features = false, features = ["deflate", "ppmd", "bzip2"] }
+tokio = { version = "1", features = ["rt", "io-util", "fs"] }
+xp3 = "0.4.2"
+
+[build-dependencies]
+cc = "1"
+serde_json = "1"
+cxx-qt-build = "0.10"
+pkg-config = "0.3"
+roxmltree = "0.20"
+
+[profile.release]
+opt-level = 2
+strip = true

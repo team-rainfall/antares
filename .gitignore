@@ -1,0 +1,11 @@
+/.flatpak-builder/
+/build/
+/dist/
+/target/
+/packaging/pkg/
+/packaging/src/
+/packaging/*.pkg.tar.*
+
+.qmlls.ini
+__pycache__/
+*.pyc

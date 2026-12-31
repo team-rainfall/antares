@@ -1,0 +1,21 @@
+{
+  "id": "io.github.rainfallworks.Antares",
+  "name": "Rainfall Antares",
+  "binary": "rainfall-antares",
+  "version": "0.1.0",
+  "codename": "Silent Realms",
+  "description": "A simple archive manager with unique features.",
+  "summary": "A simple archive manager with unique features.",
+  "summaryZhCn": "简洁且功能独特的压缩包管理器",
+  "summaryZhTw": "簡潔且功能獨特的封存管理員",
+  "author": "Team Rainfall",
+  "organization": "RainfallWorks",
+  "license": "GPL-3.0-only",
+  "licenseName": "GPLv3",
+  "copyright": "(c)2026 Team Rainfall,Licensed under GPLv3 License.",
+  "creators": "Created by Hiyama Rika,Muhuai|An",
+  "homepage": "https://github.com/team-rainfall/antares",
+  "bugtracker": "https://github.com/team-rainfall/antares/issues",
+  "releaseDate": "2026-12-26",
+  "keywords": ["archive", "zip", "7z", "rar", "arc", "xp3", "tar", "extract", "compress"]
+}

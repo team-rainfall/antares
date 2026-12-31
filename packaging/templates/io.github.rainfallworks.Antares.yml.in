@@ -1,0 +1,53 @@
+app-id: @APP_ID@
+runtime: org.kde.Platform
+runtime-version: '6.10'
+sdk: org.kde.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: @APP_BINARY@
+
+finish-args:
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  - --filesystem=host
+  - --env=QT_QUICK_CONTROLS_STYLE=org.kde.desktop
+  - --metadata=X-DConf=migrate-path=/io/github/rainfallworks/Antares/
+
+modules:
+  - name: sevenzip
+    buildsystem: simple
+    build-commands:
+      - |
+        dir=CPP/7zip
+        [ -d "$dir/Bundles/Alone2" ] || dir=7zip
+        make -C "$dir/Bundles/Alone2" -f ../../cmpl_gcc.mak -j"$(nproc)" CXXFLAGS_EXTRA="-Wno-error"
+        install -Dm755 "$dir/Bundles/Alone2/b/g/7zz" /app/bin/7z
+    sources:
+      - type: archive
+        url: https://github.com/ip7z/7zip/releases/download/26.06/7z2606-src.tar.xz
+        sha256: a4e374c8f864f51df48c2cfd0e1413ec3b2ea030deae852d6a655402ebb61ac4
+        strip-components: 0
+
+  - name: rainfall-antares
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/rainfall-antares/cargo-home
+      build-args:
+        - --share=network
+    build-commands:
+      - env -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS -u RUSTFLAGS make -j"$(nproc)"
+      - make install PREFIX=/app
+    sources:
+      - type: dir
+        path: @PROJECT_DIR@
+        skip:
+          - .git
+          - build
+          - dist
+          - target
+          - packaging/pkg
+          - packaging/src

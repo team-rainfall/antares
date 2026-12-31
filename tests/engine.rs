@@ -1,0 +1,1592 @@
+use antares_core::archive::{previews_extract_json, run_json, run_json_with_progress};
+use md5::Md5;
+use serde_json::{json, Value};
+use sha1::Sha1;
+use sha2::{Digest, Sha256};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+fn run(request: Value) -> Value {
+    serde_json::from_str(&run_json(&request.to_string())).expect("valid JSON response")
+}
+
+struct Fixture {
+    root: PathBuf,
+}
+
+#[test]
+fn benchmark_isolates_selected_driver_and_checks_input() {
+    let mut request = json!({"operation":"benchmark", "sizeMiB":1, "profile":"text",
+        "backend":"sevenz-turbo", "format":"all", "disabledBackends":["sevenz-turbo"]});
+    let result = run(request.clone());
+    let rows = result["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["backend"], "sevenz-turbo");
+    assert!(rows[0]["decodeMs"].is_number(), "{result}");
+    assert!(rows[0].get("encodeMs").is_none());
+    request["format"] = json!("zip");
+    assert_eq!(run(request.clone())["error"], "bench.invalid");
+    request["backend"] = json!("rust-zip");
+    request["sizeMiB"] = json!(257);
+    assert_eq!(run(request)["error"], "bench.invalid");
+}
+
+impl Fixture {
+    fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let root =
+            std::env::temp_dir().join(format!("antares-engine-test-{}-{}", std::process::id(), id));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("src/a.txt"), b"hello world").unwrap();
+        fs::create_dir_all(root.join("data/nested")).unwrap();
+        fs::write(root.join("data/x.txt"), b"x marks the spot").unwrap();
+        fs::write(root.join("data/nested/y.txt"), b"why").unwrap();
+        fs::create_dir_all(root.join("incoming")).unwrap();
+        fs::write(root.join("incoming/a.txt"), b"replacement content").unwrap();
+        fs::write(root.join("incoming/extra.txt"), b"extra file").unwrap();
+        Self { root }
+    }
+
+    fn p(&self, relative: &str) -> String {
+        self.root.join(relative).to_string_lossy().into_owned()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+fn entries(result: &Value) -> Vec<Value> {
+    result
+        .get("entries")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn has_entry(result: &Value, path: &str) -> bool {
+    entries(result)
+        .iter()
+        .any(|entry| entry["fullPath"] == path)
+}
+
+#[test]
+fn zip_lifecycle_matches_original_protocol() {
+    let fx = Fixture::new();
+    let archive = fx.p("test.zip");
+
+    // Create an empty archive.
+    let empty = fx.p("empty.zip");
+    let result =
+        run(json!({"operation": "create", "archive": empty, "format": "zip", "paths": []}));
+    assert!(result.get("error").is_none(), "{result}");
+    assert_eq!(entries(&result).len(), 0);
+    assert_eq!(result["writable"], true);
+    assert!(Path::new(&empty).exists());
+
+    // Create with a file and a directory tree.
+    let result = run(json!({
+        "operation": "create", "archive": archive, "format": "zip",
+        "paths": [fx.p("src/a.txt"), fx.p("data")]
+    }));
+    assert!(result.get("error").is_none(), "{result}");
+    assert_eq!(result["writable"], true);
+    assert!(has_entry(&result, "a.txt"));
+    assert!(has_entry(&result, "data"));
+    assert!(has_entry(&result, "data/x.txt"));
+    assert!(has_entry(&result, "data/nested/y.txt"));
+
+    // Read it back.
+    let result = run(json!({"operation": "read", "archive": archive}));
+    assert!(result.get("error").is_none(), "{result}");
+    assert!(has_entry(&result, "a.txt"));
+    assert_eq!(result["writable"], true);
+
+    // Stage one file.
+    let staged = run(json!({
+        "operation": "stage", "archive": archive,
+        "items": [{"fullPath": "a.txt", "name": "a.txt", "isDirectory": false}]
+    }));
+    assert!(staged.get("error").is_none(), "{staged}");
+    let staged_path = staged["path"].as_str().unwrap().to_string();
+    assert_eq!(fs::read(&staged_path).unwrap(), b"hello world");
+    fs::remove_dir_all(staged["stagingDirectory"].as_str().unwrap()).unwrap();
+
+    // Preview extraction.
+    let out_dir = fx.p("previews");
+    fs::create_dir_all(&out_dir).unwrap();
+    let response = previews_extract_json(
+        &archive,
+        &json!([{"fullPath": "a.txt"}]).to_string(),
+        "",
+        &out_dir,
+        "{}",
+    );
+    let previews: Value = serde_json::from_str(&response).unwrap();
+    let previews = previews.as_array().unwrap();
+    assert_eq!(previews.len(), 1);
+    assert_eq!(previews[0]["fullPath"], "a.txt");
+    assert_eq!(
+        fs::read(previews[0]["file"].as_str().unwrap()).unwrap(),
+        b"hello world"
+    );
+
+    // Plan and add a new non-conflicting file.
+    let result = run(json!({
+        "operation": "plan-add", "archive": archive, "directory": "",
+        "paths": [fx.p("incoming/extra.txt")]
+    }));
+    assert!(result.get("error").is_none(), "{result}");
+    assert_eq!(result["candidates"].as_array().unwrap().len(), 1);
+    let result = run(json!({
+        "operation": "add", "archive": archive, "directory": "",
+        "paths": [fx.p("incoming/extra.txt")], "approvals": {}
+    }));
+    assert!(result.get("error").is_none(), "{result}");
+    assert_eq!(result["addedCount"], 1);
+    assert!(has_entry(&result, "extra.txt"));
+    assert!(has_entry(&result, "a.txt"));
+
+    // Plan and replace a conflicting file.
+    let plan = run(json!({
+        "operation": "plan-add", "archive": archive, "directory": "",
+        "paths": [fx.p("incoming/a.txt")]
+    }));
+    let incoming = plan["candidates"][0].clone();
+    let existing = plan["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["fullPath"] == "a.txt")
+        .unwrap()
+        .clone();
+    let mut approvals = serde_json::Map::new();
+    approvals.insert(
+        incoming["id"].as_str().unwrap().to_string(),
+        json!({"action": "replace", "existing": existing, "incoming": incoming}),
+    );
+    let result = run(json!({
+        "operation": "add", "archive": archive, "directory": "",
+        "paths": [fx.p("incoming/a.txt")], "approvals": approvals
+    }));
+    assert!(result.get("error").is_none(), "{result}");
+    assert_eq!(result["addedCount"], 1);
+    // Verify content was replaced.
+    let staged = run(json!({
+        "operation": "stage", "archive": archive,
+        "items": [{"fullPath": "a.txt", "name": "a.txt", "isDirectory": false}]
+    }));
+    assert_eq!(
+        fs::read(staged["path"].as_str().unwrap()).unwrap(),
+        b"replacement content"
+    );
+    fs::remove_dir_all(staged["stagingDirectory"].as_str().unwrap()).unwrap();
+
+    // Adding a single file with a directory prefix.
+    let result = run(json!({
+        "operation": "add", "archive": archive, "directory": "data",
+        "paths": [fx.p("incoming/extra.txt")], "approvals": {}
+    }));
+    assert!(result.get("error").is_none(), "{result}");
+    assert!(has_entry(&result, "data/extra.txt"));
+
+    // Rename.
+    let result = run(json!({
+        "operation": "rename", "archive": archive,
+        "items": [{"fullPath": "extra.txt", "name": "extra.txt", "isDirectory": false}],
+        "names": ["renamed.txt"]
+    }));
+    assert!(result.get("error").is_none(), "{result}");
+    assert!(has_entry(&result, "renamed.txt"));
+    assert!(!has_entry(&result, "extra.txt"));
+
+    // Renaming onto an existing item is rejected.
+    let result = run(json!({
+        "operation": "rename", "archive": archive,
+        "items": [{"fullPath": "renamed.txt", "name": "renamed.txt", "isDirectory": false}],
+        "names": ["a.txt"]
+    }));
+    assert!(result.get("error").is_some());
+
+    // Delete.
+    let result = run(json!({
+        "operation": "delete", "archive": archive,
+        "items": [{"fullPath": "renamed.txt", "name": "renamed.txt", "isDirectory": false}]
+    }));
+    assert!(result.get("error").is_none(), "{result}");
+    assert!(!has_entry(&result, "renamed.txt"));
+
+    // Extract a directory tree.
+    let destination = fx.p("extracted");
+    fs::create_dir_all(&destination).unwrap();
+    let result = run(json!({
+        "operation": "extract", "archive": archive,
+        "items": [{"fullPath": "data", "name": "data", "isDirectory": true}],
+        "destination": destination
+    }));
+    assert!(result.get("error").is_none(), "{result}");
+    assert_eq!(
+        fs::read(fx.p("extracted/data/nested/y.txt")).unwrap(),
+        b"why"
+    );
+
+    // Extract the whole archive, like the toolbar Extract button does.
+    let final_read = run(json!({"operation": "read", "archive": archive}));
+    let all_items = final_read["entries"].clone();
+    let everything = fx.p("extracted-all");
+    fs::create_dir_all(&everything).unwrap();
+    let result = run(json!({
+        "operation": "extract", "archive": archive,
+        "items": all_items, "destination": everything
+    }));
+    assert!(result.get("error").is_none(), "{result}");
+    assert_eq!(
+        fs::read(fx.p("extracted-all/a.txt")).unwrap(),
+        b"replacement content"
+    );
+    assert_eq!(
+        fs::read(fx.p("extracted-all/data/nested/y.txt")).unwrap(),
+        b"why"
+    );
+    assert_eq!(
+        fs::read(fx.p("extracted-all/data/extra.txt")).unwrap(),
+        b"extra file"
+    );
+}
+
+#[test]
+fn encrypted_archives_and_password_flow() {
+    let fx = Fixture::new();
+    let zip = fx.p("secret.zip");
+    let result = run(json!({
+        "operation": "create", "archive": zip, "format": "zip",
+        "paths": [fx.p("src/a.txt")], "password": "hunter2"
+    }));
+    assert!(result.get("error").is_none(), "{result}");
+
+    let denied = run(json!({"operation": "read", "archive": zip}));
+    assert_eq!(denied["passwordRequired"], true, "{denied}");
+    assert!(denied["error"].is_string());
+    let wrong = run(json!({"operation": "read", "archive": zip, "password": "wrong"}));
+    assert_eq!(wrong["passwordRequired"], true, "{wrong}");
+    let allowed = run(json!({"operation": "read", "archive": zip, "password": "hunter2"}));
+    assert!(allowed.get("error").is_none(), "{allowed}");
+    assert!(has_entry(&allowed, "a.txt"));
+
+    let staged = run(json!({
+        "operation": "stage", "archive": zip, "password": "hunter2",
+        "items": [{"fullPath": "a.txt", "name": "a.txt", "isDirectory": false}]
+    }));
+    assert!(staged.get("error").is_none(), "{staged}");
+    assert_eq!(
+        fs::read(staged["path"].as_str().unwrap()).unwrap(),
+        b"hello world"
+    );
+    fs::remove_dir_all(staged["stagingDirectory"].as_str().unwrap()).unwrap();
+
+    // 7z with encrypted headers.
+    let seven = fx.p("hidden.7z");
+    let result = run(json!({
+        "operation": "create", "archive": seven, "format": "7z",
+        "paths": [fx.p("src/a.txt")], "password": "s3cret", "encryptHeaders": true
+    }));
+    assert!(result.get("error").is_none(), "{result}");
+    let denied = run(json!({"operation": "read", "archive": seven}));
+    assert_eq!(denied["passwordRequired"], true, "{denied}");
+    let allowed = run(json!({"operation": "read", "archive": seven, "password": "s3cret"}));
+    assert!(allowed.get("error").is_none(), "{allowed}");
+    assert!(has_entry(&allowed, "a.txt"));
+    assert_eq!(allowed["writable"], true);
+
+    // Add a file to the encrypted 7z archive.
+    let result = run(json!({
+        "operation": "add", "archive": seven, "password": "s3cret", "directory": "",
+        "paths": [fx.p("incoming/extra.txt")], "approvals": {}
+    }));
+    assert!(result.get("error").is_none(), "{result}");
+    assert!(has_entry(&result, "extra.txt"));
+    let staged = run(json!({
+        "operation": "stage", "archive": seven, "password": "s3cret",
+        "items": [{"fullPath": "a.txt", "name": "a.txt", "isDirectory": false}]
+    }));
+    assert!(staged.get("error").is_none(), "{staged}");
+    assert_eq!(
+        fs::read(staged["path"].as_str().unwrap()).unwrap(),
+        b"hello world"
+    );
+    fs::remove_dir_all(staged["stagingDirectory"].as_str().unwrap()).unwrap();
+
+    // Invalid create combinations.
+    let bad = run(json!({
+        "operation": "create", "archive": fx.p("bad.tar"), "format": "tar",
+        "paths": [fx.p("src/a.txt")], "password": "x"
+    }));
+    assert!(bad.get("error").is_some());
+    let bad = run(json!({
+        "operation": "create", "archive": fx.p("bad.zip"), "format": "zip",
+        "paths": [], "password": "x"
+    }));
+    assert!(bad.get("error").is_some());
+}
+
+#[test]
+fn compressed_tar_and_read_only_operations() {
+    let fx = Fixture::new();
+    for (format, name) in [
+        ("tar", "plain.tar"),
+        ("tar.gz", "compressed.tar.gz"),
+        ("tar.bz2", "compressed.tar.bz2"),
+        ("tar.xz", "compressed.tar.xz"),
+        ("tar.zst", "compressed.tar.zst"),
+        ("7z", "plain.7z"),
+    ] {
+        let archive = fx.p(name);
+        let result = run(json!({
+            "operation": "create", "archive": archive, "format": format,
+            "paths": [fx.p("src/a.txt"), fx.p("data")]
+        }));
+        assert!(result.get("error").is_none(), "{format}: {result}");
+        assert!(has_entry(&result, "a.txt"), "{format}");
+        assert!(has_entry(&result, "data/nested/y.txt"), "{format}");
+        let read = run(json!({"operation": "read", "archive": archive}));
+        assert!(read.get("error").is_none(), "{format}: {read}");
+        assert!(has_entry(&read, "data/x.txt"), "{format}");
+        let writable = read["writable"].as_bool().unwrap();
+        assert_eq!(writable, matches!(format, "tar" | "7z"), "{format}");
+
+        let destination = fx.p(&format!("out-{format}"));
+        fs::create_dir_all(&destination).unwrap();
+        let extracted = run(json!({
+            "operation": "extract", "archive": archive,
+            "items": [{"fullPath": "data", "name": "data", "isDirectory": true}],
+            "destination": destination
+        }));
+        assert!(extracted.get("error").is_none(), "{format}: {extracted}");
+        assert_eq!(
+            fs::read(fx.p(&format!("out-{format}/data/nested/y.txt"))).unwrap(),
+            b"why"
+        );
+    }
+
+    // 7z mutation.
+    let seven = fx.p("plain.7z");
+    let result = run(json!({
+        "operation": "add", "archive": seven, "directory": "",
+        "paths": [fx.p("incoming/extra.txt")], "approvals": {}
+    }));
+    assert!(result.get("error").is_none(), "{result}");
+    assert!(has_entry(&result, "extra.txt"));
+    let result = run(json!({
+        "operation": "rename", "archive": seven,
+        "items": [{"fullPath": "extra.txt", "name": "extra.txt", "isDirectory": false}],
+        "names": ["moved.txt"]
+    }));
+    assert!(result.get("error").is_none(), "{result}");
+    assert!(has_entry(&result, "moved.txt"));
+    let result = run(json!({
+        "operation": "delete", "archive": seven,
+        "items": [{"fullPath": "moved.txt", "name": "moved.txt", "isDirectory": false}]
+    }));
+    assert!(result.get("error").is_none(), "{result}");
+    assert!(!has_entry(&result, "moved.txt"));
+}
+
+#[test]
+fn archive_properties_match_ark_dialog_fields() {
+    let fx = Fixture::new();
+    let compressed = fx.p("props.tar.gz");
+    let result = run(json!({
+        "operation": "create", "archive": compressed, "format": "tar.gz",
+        "paths": [fx.p("src/a.txt"), fx.p("data")]
+    }));
+    assert!(result.get("error").is_none(), "{result}");
+
+    let props = run(json!({"operation": "properties", "archive": compressed}));
+    assert!(props.get("error").is_none(), "{props}");
+    assert_eq!(props["path"], compressed);
+    assert_eq!(props["archiveType"], "Tar archive (gzip-compressed)");
+    assert_eq!(props["compression"], "GZip");
+    assert_eq!(props["readOnly"], true);
+    assert_eq!(props["passwordProtected"], false);
+    assert_eq!(props["multiVolume"], false);
+    assert_eq!(props["hasComment"], false);
+    assert_eq!(props["fileCount"], 3);
+    assert_eq!(props["folderCount"], 2);
+    assert_eq!(props["unpackedSize"], 11 + 16 + 3);
+
+    let bytes = fs::read(&compressed).unwrap();
+    assert_eq!(props["packedSize"], bytes.len() as i64);
+    assert_eq!(props["md5"], format!("{:x}", Md5::digest(&bytes)));
+    assert_eq!(props["sha1"], format!("{:x}", Sha1::digest(&bytes)));
+    assert_eq!(props["sha256"], format!("{:x}", Sha256::digest(&bytes)));
+    let ratio = props["compressionRatio"].as_f64().unwrap();
+    assert!((ratio - (30.0 / bytes.len() as f64)).abs() < 1e-9);
+    assert!(props["modified"].as_str().unwrap().contains('T'));
+
+    let zip = fx.p("props.zip");
+    let result = run(json!({
+        "operation": "create", "archive": zip, "format": "zip",
+        "paths": [fx.p("src/a.txt")], "password": "pw"
+    }));
+    assert!(result.get("error").is_none(), "{result}");
+    let zip_props = run(json!({"operation": "properties", "archive": zip}));
+    assert!(zip_props.get("error").is_none(), "{zip_props}");
+    assert_eq!(zip_props["archiveType"], "ZIP archive");
+    assert_eq!(zip_props["readOnly"], false);
+    assert_eq!(zip_props["passwordProtected"], true);
+    assert_eq!(zip_props["fileCount"], 1);
+    assert_eq!(zip_props["folderCount"], 0);
+}
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xffff_ffffu32;
+    for byte in data {
+        crc ^= *byte as u32;
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xedb8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
+}
+
+fn make_trail_tar() -> Vec<u8> {
+    let mut header = [0u8; 512];
+    let name = b"trail/";
+    header[..name.len()].copy_from_slice(name);
+    header[100..108].copy_from_slice(b"0000644\0");
+    header[108..116].copy_from_slice(b"0000000\0");
+    header[116..124].copy_from_slice(b"0000000\0");
+    header[124..136].copy_from_slice(b"00000000003\0");
+    header[136..148].copy_from_slice(b"00000000000\0");
+    header[148..156].copy_from_slice(b"        ");
+    header[156] = b'0';
+    header[257..263].copy_from_slice(b"ustar\0");
+    header[263..265].copy_from_slice(b"00");
+    let sum: u32 = header.iter().map(|byte| *byte as u32).sum();
+    let checksum = format!("{sum:06o}\0 ");
+    header[148..156].copy_from_slice(checksum.as_bytes());
+    let mut result = header.to_vec();
+    let mut data = [0u8; 512];
+    data[..3].copy_from_slice(b"abc");
+    result.extend_from_slice(&data);
+    result.extend_from_slice(&[0u8; 1024]);
+    result
+}
+
+fn make_trail_zip() -> Vec<u8> {
+    let name = b"trail/";
+    let data = b"abc";
+    let crc = crc32(data);
+    let mut result = Vec::new();
+    // Local file header.
+    result.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+    result.extend_from_slice(&20u16.to_le_bytes());
+    result.extend_from_slice(&0u16.to_le_bytes());
+    result.extend_from_slice(&0u16.to_le_bytes());
+    result.extend_from_slice(&0u16.to_le_bytes());
+    result.extend_from_slice(&0x0021u16.to_le_bytes());
+    result.extend_from_slice(&crc.to_le_bytes());
+    result.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    result.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    result.extend_from_slice(&(name.len() as u16).to_le_bytes());
+    result.extend_from_slice(&0u16.to_le_bytes());
+    result.extend_from_slice(name);
+    result.extend_from_slice(data);
+    let central_offset = result.len() as u32;
+    // Central directory header (Unix regular file mode 0100644).
+    result.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+    result.extend_from_slice(&((3u16 << 8) | 20).to_le_bytes());
+    result.extend_from_slice(&20u16.to_le_bytes());
+    result.extend_from_slice(&0u16.to_le_bytes());
+    result.extend_from_slice(&0u16.to_le_bytes());
+    result.extend_from_slice(&0u16.to_le_bytes());
+    result.extend_from_slice(&0x0021u16.to_le_bytes());
+    result.extend_from_slice(&crc.to_le_bytes());
+    result.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    result.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    result.extend_from_slice(&(name.len() as u16).to_le_bytes());
+    result.extend_from_slice(&0u16.to_le_bytes());
+    result.extend_from_slice(&0u16.to_le_bytes());
+    result.extend_from_slice(&0u16.to_le_bytes());
+    result.extend_from_slice(&0u16.to_le_bytes());
+    result.extend_from_slice(&(0o100644u32 << 16).to_le_bytes());
+    result.extend_from_slice(&0u32.to_le_bytes());
+    result.extend_from_slice(name);
+    let central_size = result.len() as u32 - central_offset;
+    // End of central directory.
+    result.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+    result.extend_from_slice(&0u16.to_le_bytes());
+    result.extend_from_slice(&0u16.to_le_bytes());
+    result.extend_from_slice(&1u16.to_le_bytes());
+    result.extend_from_slice(&1u16.to_le_bytes());
+    result.extend_from_slice(&central_size.to_le_bytes());
+    result.extend_from_slice(&central_offset.to_le_bytes());
+    result.extend_from_slice(&0u16.to_le_bytes());
+    result
+}
+
+#[test]
+fn entry_metadata_and_compression_levels() {
+    let fx = Fixture::new();
+    let archive = fx.p("meta.zip");
+    let result = run(json!({
+        "operation": "create", "archive": archive, "format": "zip",
+        "paths": [fx.p("src/a.txt")]
+    }));
+    assert!(result.get("error").is_none(), "{result}");
+    let read = run(json!({"operation": "read", "archive": archive}));
+    let file = read["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["fullPath"] == "a.txt")
+        .unwrap()
+        .clone();
+    assert_eq!(file["crc32"].as_str().unwrap().len(), 8);
+    assert!(file["packedSize"].as_i64().unwrap() >= 0);
+    assert!(file["mode"].as_str().unwrap().starts_with('-'));
+    assert!(!file["owner"].as_str().unwrap().is_empty());
+    assert!(!file["method"].as_str().unwrap().is_empty());
+
+    // Highly compressible payload to observe the chosen compression level.
+    let payload = vec![b'A'; 200_000];
+    fs::write(fx.p("payload.txt"), &payload).unwrap();
+    let zip0 = fx.p("level0.zip");
+    let zip9 = fx.p("level9.zip");
+    for (path, level) in [(&zip0, 0), (&zip9, 9)] {
+        let result = run(json!({
+            "operation": "create", "archive": path, "format": "zip",
+            "paths": [fx.p("payload.txt")], "compressionLevel": level
+        }));
+        assert!(result.get("error").is_none(), "{result}");
+    }
+    assert!(fs::metadata(&zip9).unwrap().len() < fs::metadata(&zip0).unwrap().len());
+
+    let tgz0 = fx.p("level0.tar.gz");
+    let tgz9 = fx.p("level9.tar.gz");
+    for (path, level) in [(&tgz0, 0), (&tgz9, 9)] {
+        let result = run(json!({
+            "operation": "create", "archive": path, "format": "tar.gz",
+            "paths": [fx.p("payload.txt")], "compressionLevel": level
+        }));
+        assert!(result.get("error").is_none(), "{result}");
+    }
+    assert!(fs::metadata(&tgz9).unwrap().len() < fs::metadata(&tgz0).unwrap().len());
+}
+
+#[test]
+fn crc_error_access_option_and_trailing_slash_behavior() {
+    let fx = Fixture::new();
+    let archive = fx.p("crc.zip");
+    let result = run(json!({
+        "operation": "create", "archive": archive, "format": "zip",
+        "paths": [fx.p("src/a.txt")], "compressionLevel": 0
+    }));
+    assert!(result.get("error").is_none(), "{result}");
+    let mut bytes = fs::read(&archive).unwrap();
+    let local = bytes
+        .windows(4)
+        .position(|window| window == b"PK\x03\x04")
+        .unwrap();
+    let central = bytes
+        .windows(4)
+        .position(|window| window == b"PK\x01\x02")
+        .unwrap();
+    bytes[local + 14] ^= 0xff;
+    bytes[central + 16] ^= 0xff;
+    let broken = fx.p("broken-crc.zip");
+    fs::write(&broken, &bytes).unwrap();
+
+    let destination = fx.p("denied");
+    fs::create_dir_all(&destination).unwrap();
+    let denied = run(json!({
+        "operation": "extract", "archive": broken,
+        "items": [{"fullPath": "a.txt", "isDirectory": false}],
+        "destination": destination
+    }));
+    assert!(denied.get("error").is_some(), "{denied}");
+
+    let allowed_dest = fx.p("allowed");
+    fs::create_dir_all(&allowed_dest).unwrap();
+    let allowed = run(json!({
+        "operation": "extract", "archive": broken, "allowCrcErrors": true,
+        "items": [{"fullPath": "a.txt", "isDirectory": false}],
+        "destination": allowed_dest
+    }));
+    assert!(allowed.get("error").is_none(), "{allowed}");
+    assert_eq!(fs::read(fx.p("allowed/a.txt")).unwrap(), b"hello world");
+
+    for (name, bytes) in [
+        ("trail.tar", make_trail_tar()),
+        ("trail.zip", make_trail_zip()),
+    ] {
+        let path = fx.p(name);
+        fs::write(&path, &bytes).unwrap();
+        let default_read = run(json!({"operation": "read", "archive": path}));
+        assert!(
+            default_read.get("error").is_none(),
+            "{name}: {default_read}"
+        );
+        let entry = &default_read["entries"][0];
+        assert_eq!(entry["fullPath"], "trail", "{name}: {default_read}");
+        assert_eq!(entry["isDirectory"], true, "{name}: {default_read}");
+        let as_file = run(json!({
+            "operation": "read", "archive": path, "trailingSlashDirectories": false
+        }));
+        assert_eq!(
+            as_file["entries"][0]["isDirectory"], false,
+            "{name}: {as_file}"
+        );
+
+        let file_dest = fx.p(&format!("file-{name}"));
+        fs::create_dir_all(&file_dest).unwrap();
+        let extracted = run(json!({
+            "operation": "extract", "archive": path, "trailingSlashDirectories": false,
+            "items": [{"fullPath": "trail", "isDirectory": false}],
+            "destination": file_dest
+        }));
+        assert!(extracted.get("error").is_none(), "{name}: {extracted}");
+        assert_eq!(
+            fs::read(Path::new(&file_dest).join("trail")).unwrap(),
+            b"abc"
+        );
+
+        let dir_dest = fx.p(&format!("dir-{name}"));
+        fs::create_dir_all(&dir_dest).unwrap();
+        let extracted = run(json!({
+            "operation": "extract", "archive": path,
+            "items": [{"fullPath": "trail", "isDirectory": true}],
+            "destination": dir_dest
+        }));
+        assert!(extracted.get("error").is_none(), "{name}: {extracted}");
+        assert!(Path::new(&dir_dest).join("trail").is_dir());
+    }
+}
+
+#[test]
+fn progress_and_cancellation_during_staging() {
+    let fx = Fixture::new();
+    let archive = fx.p("large.zip");
+    let payload = vec![b'Z'; 64 * 1024 * 1024];
+    fs::write(fx.p("large.bin"), &payload).unwrap();
+    let result = run(json!({
+        "operation": "create", "archive": archive, "format": "zip",
+        "paths": [fx.p("large.bin")], "compressionLevel": 0
+    }));
+    assert!(result.get("error").is_none(), "{result}");
+
+    let token = "test-staging-cancel-token";
+    let request = json!({
+        "operation": "stage", "archive": archive,
+        "items": [{"fullPath": "large.bin", "name": "large.bin", "isDirectory": false}]
+    })
+    .to_string();
+    let worker_token = token.to_string();
+    let handle = std::thread::spawn(move || run_json_with_progress(&request, &worker_token));
+    let mut saw_progress = false;
+    let mut ever_found = false;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while std::time::Instant::now() < deadline {
+        let state: Value =
+            serde_json::from_str(&antares_core::progress::progress_json(token)).unwrap();
+        if state["found"] == true {
+            ever_found = true;
+            if state["done"].as_i64().unwrap_or(0) > 0 {
+                saw_progress = true;
+                antares_core::progress::cancel(token);
+                break;
+            }
+        } else if ever_found {
+            break;
+        }
+        std::thread::yield_now();
+    }
+    let response: Value = serde_json::from_str(&handle.join().unwrap()).unwrap();
+    if saw_progress {
+        assert_eq!(response["cancelled"], true, "{response}");
+        assert!(response.get("error").is_some());
+    }
+    let after: Value = serde_json::from_str(&antares_core::progress::progress_json(token)).unwrap();
+    assert_eq!(after["found"], false);
+}
+
+#[test]
+fn rejects_path_traversal_and_invalid_requests() {
+    let fx = Fixture::new();
+    let archive = fx.p("ok.zip");
+    let result = run(json!({
+        "operation": "create", "archive": archive, "format": "zip",
+        "paths": [fx.p("src/a.txt")]
+    }));
+    assert!(result.get("error").is_none(), "{result}");
+    let result = run(json!({
+        "operation": "extract", "archive": archive,
+        "items": [{"fullPath": "../escape", "isDirectory": false}],
+        "destination": fx.p("dest")
+    }));
+    assert!(result.get("error").is_some());
+    let result = run(json!({"operation": "nonsense", "archive": archive}));
+    assert!(result.get("error").is_some());
+    let parsed: Value = serde_json::from_str(&run_json("not json")).unwrap();
+    assert!(parsed.get("error").is_some());
+}
+
+#[test]
+fn rust_backends_fallback_when_system_backends_disabled() {
+    fn rust_only(mut request: Value) -> Value {
+        request["backendOrder"] = json!(["rust-zip", "rust-tar", "libarchive", "sevenzip"]);
+        request["disabledBackends"] = json!(["libarchive", "sevenzip"]);
+        request
+    }
+
+    let fx = Fixture::new();
+    let zip = fx.p("rust.zip");
+    let result = run(rust_only(json!({
+        "operation": "create", "archive": zip, "format": "zip",
+        "paths": [fx.p("src/a.txt"), fx.p("data")], "compressionLevel": 6
+    })));
+    assert!(result.get("error").is_none(), "{result}");
+    assert!(has_entry(&result, "a.txt"));
+    assert!(has_entry(&result, "data/nested/y.txt"));
+    assert_eq!(result["writable"], false);
+
+    let read = run(rust_only(json!({"operation": "read", "archive": zip})));
+    assert!(read.get("error").is_none(), "{read}");
+    assert!(has_entry(&read, "data/x.txt"));
+
+    let destination = fx.p("rust-zip-out");
+    fs::create_dir_all(&destination).unwrap();
+    let extracted = run(rust_only(json!({
+        "operation": "extract", "archive": zip,
+        "items": [{"fullPath": "data", "name": "data", "isDirectory": true}],
+        "destination": destination
+    })));
+    assert!(extracted.get("error").is_none(), "{extracted}");
+    assert_eq!(
+        fs::read(fx.p("rust-zip-out/data/nested/y.txt")).unwrap(),
+        b"why"
+    );
+
+    let preview_dir = fx.p("rust-preview");
+    fs::create_dir_all(&preview_dir).unwrap();
+    let options = json!({
+        "backendOrder": ["rust-zip", "rust-tar", "libarchive", "sevenzip"],
+        "disabledBackends": ["libarchive", "sevenzip"]
+    })
+    .to_string();
+    let response = previews_extract_json(
+        &zip,
+        &json!([{"fullPath": "a.txt"}]).to_string(),
+        "",
+        &preview_dir,
+        &options,
+    );
+    let previews: Value = serde_json::from_str(&response).unwrap();
+    assert_eq!(previews.as_array().unwrap().len(), 1, "{previews}");
+    assert_eq!(
+        fs::read(previews[0]["file"].as_str().unwrap()).unwrap(),
+        b"hello world"
+    );
+
+    for (format, name) in [("tar", "rust.tar"), ("tar.gz", "rust.tar.gz")] {
+        let archive = fx.p(name);
+        let created = run(rust_only(json!({
+            "operation": "create", "archive": archive, "format": format,
+            "paths": [fx.p("src/a.txt"), fx.p("data")]
+        })));
+        assert!(created.get("error").is_none(), "{format}: {created}");
+        assert!(has_entry(&created, "data/nested/y.txt"), "{format}");
+        let read = run(rust_only(json!({"operation": "read", "archive": archive})));
+        assert!(read.get("error").is_none(), "{format}: {read}");
+        if format == "tar.gz" {
+            assert_eq!(read["writable"], false);
+            let props = run(rust_only(
+                json!({"operation": "properties", "archive": archive}),
+            ));
+            assert_eq!(props["archiveType"], "Tar archive (gzip-compressed)");
+            assert_eq!(props["compression"], "GZip");
+        }
+        let out = fx.p(&format!("rust-out-{format}"));
+        fs::create_dir_all(&out).unwrap();
+        let extracted = run(rust_only(json!({
+            "operation": "extract", "archive": archive,
+            "items": [{"fullPath": "a.txt", "name": "a.txt", "isDirectory": false}],
+            "destination": out
+        })));
+        assert!(extracted.get("error").is_none(), "{format}: {extracted}");
+        assert_eq!(
+            fs::read(fx.p(&format!("rust-out-{format}/a.txt"))).unwrap(),
+            b"hello world"
+        );
+    }
+
+    let all_disabled = run(json!({
+        "operation": "read", "archive": zip,
+        "disabledBackends": ["libarchive", "sevenzip", "rust-zip", "rust-tar", "sevenz-turbo", "pigzpp", "rar-rs", "arcmax"]
+    }));
+    assert!(all_disabled.get("error").is_some(), "{all_disabled}");
+}
+
+#[test]
+fn preview_size_limit_can_be_configured() {
+    let fx = Fixture::new();
+    let archive = fx.p("preview-limit.zip");
+    let created = run(json!({
+        "operation": "create", "archive": archive, "format": "zip",
+        "paths": [fx.p("src/a.txt")]
+    }));
+    assert!(created.get("error").is_none(), "{created}");
+
+    let preview_dir = fx.p("preview-limit-out");
+    fs::create_dir_all(&preview_dir).unwrap();
+    let entries = json!([{"fullPath": "a.txt"}]).to_string();
+
+    let too_small = json!({"previewSizeLimitBytes": 5}).to_string();
+    let response = previews_extract_json(&archive, &entries, "", &preview_dir, &too_small);
+    let previews: Value = serde_json::from_str(&response).unwrap();
+    assert_eq!(previews.as_array().unwrap().len(), 0, "{previews}");
+
+    let unlimited = json!({"previewSizeLimitBytes": -1}).to_string();
+    let response = previews_extract_json(&archive, &entries, "", &preview_dir, &unlimited);
+    let previews: Value = serde_json::from_str(&response).unwrap();
+    assert_eq!(previews.as_array().unwrap().len(), 1, "{previews}");
+
+    let enough = json!({"previewSizeLimitBytes": 11}).to_string();
+    let response = previews_extract_json(&archive, &entries, "", &preview_dir, &enough);
+    let previews: Value = serde_json::from_str(&response).unwrap();
+    assert_eq!(previews.as_array().unwrap().len(), 1, "{previews}");
+}
+
+#[test]
+fn rar_rs_creates_lists_and_extracts_without_external_tools() {
+    let fx = Fixture::new();
+    let disabled = json!([
+        "libarchive",
+        "sevenzip",
+        "rust-zip",
+        "rust-tar",
+        "sevenz-turbo",
+        "pigzpp"
+    ]);
+    let archive = fx.p("测试.rar");
+    fs::create_dir(fx.p("data/empty")).unwrap();
+    fs::write(fx.p("data/中文.txt"), b"archive data".repeat(8000)).unwrap();
+    let created = run(
+        json!({"operation":"create", "archive":archive, "format":"rar",
+        "compressionLevel":9, "paths":[fx.p("data")], "disabledBackends":disabled}),
+    );
+    assert!(has_entry(&created, "data/中文.txt"), "{created}");
+    assert!(fs::read(&archive)
+        .unwrap()
+        .starts_with(b"Rar!\x1a\x07\x01\x00"));
+    let props =
+        run(json!({"operation":"properties", "archive":archive, "disabledBackends":disabled}));
+    assert_eq!(props["archiveType"], "RAR archive", "{props}");
+    let extracted = run(
+        json!({"operation":"extract", "archive":archive, "disabledBackends":disabled,
+        "items":[{"fullPath":"data", "isDirectory":true}], "destination":fx.p("out")}),
+    );
+    assert!(extracted.get("error").is_none(), "{extracted}");
+    assert!(Path::new(&fx.p("out/data/empty")).is_dir());
+    assert_eq!(
+        fs::read(fx.p("out/data/中文.txt")).unwrap(),
+        b"archive data".repeat(8000)
+    );
+    let denied = run(
+        json!({"operation":"create", "archive":archive, "format":"rar",
+        "paths":[fx.p("data")], "disabledBackends":["rar-rs"]}),
+    );
+    assert!(denied.get("error").is_some(), "{denied}");
+    let empty = run(
+        json!({"operation":"create", "archive":fx.p("empty.rar"), "format":"rar",
+        "paths":[], "disabledBackends":disabled}),
+    );
+    assert_eq!(empty["entries"], json!([]), "{empty}");
+}
+
+#[test]
+fn rar_rs_checks_passwords_with_and_without_hidden_names() {
+    let fx = Fixture::new();
+    for hidden in [false, true] {
+        let archive = fx.p(&format!("encrypted-{hidden}.rar"));
+        let created = run(
+            json!({"operation":"create", "archive":archive, "format":"rar",
+            "password":"test-pass", "encryptHeaders":hidden, "paths":[fx.p("src/a.txt")],
+            "disabledBackends":["sevenzip", "libarchive"]}),
+        );
+        assert!(has_entry(&created, "a.txt"), "{created}");
+        for password in ["", "wrong"] {
+            let denied = run(json!({"operation":"read", "archive":archive, "password":password}));
+            assert_eq!(denied["passwordRequired"], true, "{hidden}: {denied}");
+        }
+        let staged = run(
+            json!({"operation":"stage", "archive":archive, "password":"test-pass",
+            "disabledBackends":["sevenzip", "libarchive"], "items":created["entries"]}),
+        );
+        assert!(staged.get("error").is_none(), "{staged}");
+        assert_eq!(
+            fs::read(staged["path"].as_str().unwrap()).unwrap(),
+            b"hello world"
+        );
+        fs::remove_dir_all(staged["stagingDirectory"].as_str().unwrap()).unwrap();
+    }
+}
+
+#[test]
+fn pigzpp_zip_interoperates_with_zip_rs() {
+    let fx = Fixture::new();
+    fs::write(fx.p("data/中文.txt"), b"Antares".repeat(90000)).unwrap();
+    fs::create_dir(fx.p("data/empty")).unwrap();
+    for (writer, reader, level) in [
+        ("rust-zip", "pigzpp", 5),
+        ("pigzpp", "rust-zip", 5),
+        ("pigzpp", "pigzpp", 0),
+    ] {
+        let archive = fx.p(&format!("测试-{writer}-{level}.zip"));
+        let disable = |kind: &str| {
+            json!([
+                "libarchive",
+                "sevenzip",
+                if kind == "pigzpp" {
+                    "rust-zip"
+                } else {
+                    "pigzpp"
+                }
+            ])
+        };
+        let created = run(
+            json!({"operation":"create","archive":archive,"format":"zip","paths":[fx.p("data")],"disabledBackends":disable(writer),"compressionLevel":level}),
+        );
+        assert!(has_entry(&created, "data/中文.txt"), "{created}");
+        let dest = fx.p(&format!("out-{writer}-{level}"));
+        let result = run(
+            json!({"operation":"extract","archive":archive,"destination":dest,"items":created["entries"],"disabledBackends":disable(reader)}),
+        );
+        assert!(result.get("error").is_none(), "{result}");
+        assert_eq!(
+            fs::read(Path::new(&dest).join("data/中文.txt")).unwrap(),
+            b"Antares".repeat(90000)
+        );
+        assert!(Path::new(&dest).join("data/empty").is_dir());
+    }
+}
+
+#[test]
+fn arcmax_reads_classic_crunch_and_checks_freearc_crc() {
+    let fx = Fixture::new();
+    let archive = fx.p("classic.arc");
+    // Produced by ARC 5.21q with `arc ab ref.arc test.txt`.
+    fs::write(&archive, include_bytes!("fixtures/crunched.arc")).unwrap();
+    let result = run(
+        json!({"operation":"extract","archive":archive,"destination":fx.p("out"),"items":[{"fullPath":"test.txt"}]}),
+    );
+    assert!(result.get("error").is_none(), "{result}");
+    assert_eq!(
+        fs::read(fx.p("out/test.txt")).unwrap(),
+        b"Antares! ".repeat(64)
+    );
+    let archive = fx.p("stored.arc");
+    let created = run(
+        json!({"operation":"create","archive":archive,"format":"arc","compressionLevel":0,"paths":[fx.p("src/a.txt"),fx.p("data/x.txt")]}),
+    );
+    assert!(has_entry(&created, "x.txt"), "{created}");
+    let request = json!({"operation":"extract","archive":archive,"destination":fx.p("out"),"items":[{"fullPath":"a.txt"}]});
+    let result = run(request.clone());
+    assert!(result.get("error").is_none(), "{result}");
+    assert_eq!(fs::read(fx.p("out/a.txt")).unwrap(), b"hello world");
+    assert!(!Path::new(&fx.p("out/x.txt")).exists());
+    let mut bytes = fs::read(&archive).unwrap();
+    assert!(bytes.starts_with(b"ArC\x01"));
+    let offset = bytes.windows(11).position(|w| w == b"hello world").unwrap();
+    bytes[offset] ^= 1;
+    fs::write(archive, bytes).unwrap();
+    assert!(run(request).get("error").is_some());
+    assert_eq!(fs::read(fx.p("out/a.txt")).unwrap(), b"hello world");
+}
+
+#[test]
+fn arcmax_encrypted_freearc_and_native_container() {
+    let fx = Fixture::new();
+    let disabled = json!(["sevenzip", "libarchive"]);
+    let archive = fx.p("加密.arc");
+    fs::create_dir(fx.p("data/empty")).unwrap();
+    let created = run(
+        json!({"operation":"create","archive":archive,"format":"arc","password":"arc-test","paths":[fx.p("data")],"disabledBackends":disabled}),
+    );
+    assert!(has_entry(&created, "data/nested/y.txt"), "{created}");
+    for password in ["", "incorrect"] {
+        let denied = run(
+            json!({"operation":"read","archive":archive,"password":password,"disabledBackends":disabled}),
+        );
+        assert_eq!(denied["passwordRequired"], true, "{denied}");
+    }
+    let result = run(
+        json!({"operation":"extract","archive":archive,"password":"arc-test","destination":fx.p("out"),"items":created["entries"],"disabledBackends":disabled}),
+    );
+    assert!(result.get("error").is_none(), "{result}");
+    assert_eq!(fs::read(fx.p("out/data/nested/y.txt")).unwrap(), b"why");
+    assert!(Path::new(&fx.p("out/data/empty")).is_dir());
+    let native = fx.p("native.arc");
+    let mut writer = arcmax::ArcMaxWriter::new(fs::File::create(&native).unwrap()).unwrap();
+    writer.add_file("hello.txt", b"native").unwrap();
+    writer.finish().unwrap();
+    let result = run(
+        json!({"operation":"extract","archive":native,"destination":fx.p("out"),"items":[{"fullPath":"hello.txt"}],"disabledBackends":disabled}),
+    );
+    assert!(result.get("error").is_none(), "{result}");
+    assert_eq!(fs::read(fx.p("out/hello.txt")).unwrap(), b"native");
+}
+
+#[test]
+fn pigzpp_ffi_streams_tar_and_checks_the_gzip_trailer() {
+    let fx = Fixture::new();
+    let archive = fx.p("stream.tar.gz");
+    let disabled = json!([
+        "libarchive",
+        "sevenzip",
+        "rust-zip",
+        "rust-tar",
+        "sevenz-turbo"
+    ]);
+    let bytes: Vec<u8> = (0..1_500_000).map(|i| (i / 197 + i) as u8).collect();
+    fs::write(fx.p("data/large.bin"), &bytes).unwrap();
+    let created = run(
+        json!({"operation":"create", "archive":archive, "format":"tar.gz",
+        "paths":[fx.p("data")], "disabledBackends":disabled}),
+    );
+    assert!(has_entry(&created, "data/large.bin"), "{created}");
+    for (name, driver) in [("native", "pigzpp"), ("other", "rust-tar")] {
+        let extract = run(json!({"operation":"extract", "archive":archive,
+            "backendOrder":[driver], "disabledBackends":["sevenzip", "libarchive"],
+            "items":[{"fullPath":"data", "isDirectory":true}], "destination":fx.p(name)}));
+        assert!(extract.get("error").is_none(), "{extract}");
+        assert_eq!(
+            fs::read(fx.p(&format!("{name}/data/large.bin"))).unwrap(),
+            bytes
+        );
+    }
+    let mut broken = fs::read(&archive).unwrap();
+    let crc = broken.len() - 8;
+    broken[crc] ^= 1;
+    fs::write(&archive, broken).unwrap();
+    let read = run(json!({"operation":"read", "archive":archive, "disabledBackends":disabled}));
+    assert!(read.get("error").is_some(), "{read}");
+}
+
+#[test]
+fn zip_workers_extract_independent_streams_and_skip_unselected_files() {
+    let fx = Fixture::new();
+    let archive = fx.p("workers.zip");
+    let disabled = json!([
+        "libarchive",
+        "sevenzip",
+        "rust-tar",
+        "sevenz-turbo",
+        "pigzpp"
+    ]);
+    for i in 0..12u8 {
+        fs::write(
+            fx.p(&format!("data/{i}.bin")),
+            vec![i; 170_000 + i as usize],
+        )
+        .unwrap();
+    }
+    let created = run(
+        json!({"operation":"create", "archive":archive, "format":"zip",
+        "paths":[fx.p("data"),fx.p("src")], "disabledBackends":disabled}),
+    );
+    assert!(has_entry(&created, "src/a.txt"), "{created}");
+    let extract = run(
+        json!({"operation":"extract", "archive":archive, "disabledBackends":disabled,
+        "items":[{"fullPath":"data", "isDirectory":true}], "destination":fx.p("out")}),
+    );
+    assert!(extract.get("error").is_none(), "{extract}");
+    for i in 0..12u8 {
+        assert_eq!(
+            fs::read(fx.p(&format!("out/data/{i}.bin"))).unwrap(),
+            vec![i; 170_000 + i as usize]
+        );
+    }
+    assert!(!Path::new(&fx.p("out/src/a.txt")).exists());
+}
+
+fn write_split_parts(prefix: &str, bytes: &[u8]) {
+    let part_size = ((bytes.len() + 2) / 3).max(1);
+    let mut index = 1usize;
+    for chunk in bytes.chunks(part_size) {
+        fs::write(format!("{prefix}.{index:03}").as_str(), chunk).unwrap();
+        index += 1;
+    }
+    assert!(index > 2, "expected at least two split parts");
+}
+
+fn make_infozip_split_zip(zip_bytes: &[u8], base: &str) {
+    let eocd_abs = zip_bytes
+        .windows(4)
+        .rposition(|window| window == b"PK\x05\x06")
+        .expect("EOCD");
+    let total_entries = u16::from_le_bytes([zip_bytes[eocd_abs + 10], zip_bytes[eocd_abs + 11]]);
+    let cd_size = u32::from_le_bytes([
+        zip_bytes[eocd_abs + 12],
+        zip_bytes[eocd_abs + 13],
+        zip_bytes[eocd_abs + 14],
+        zip_bytes[eocd_abs + 15],
+    ]) as usize;
+    let cd_offset = u32::from_le_bytes([
+        zip_bytes[eocd_abs + 16],
+        zip_bytes[eocd_abs + 17],
+        zip_bytes[eocd_abs + 18],
+        zip_bytes[eocd_abs + 19],
+    ]) as usize;
+    assert_eq!(cd_offset + cd_size, eocd_abs);
+    assert_eq!(
+        u16::from_le_bytes([zip_bytes[eocd_abs + 4], zip_bytes[eocd_abs + 5]]),
+        0
+    );
+
+    // Split the file data into three data volumes, followed by one volume that
+    // holds the central directory and EOCD (Info-ZIP / WinZip layout).
+    let data_size = cd_offset;
+    let data_volumes = if data_size >= 3 { 3 } else { 1 };
+    let chunk = (data_size + data_volumes - 1) / data_volumes;
+    let mut boundaries = vec![0usize];
+    let mut cursor = 0usize;
+    for _ in 0..data_volumes {
+        cursor = (cursor + chunk).min(data_size);
+        boundaries.push(cursor);
+    }
+    if *boundaries.last().unwrap() != data_size {
+        boundaries.push(data_size);
+    }
+    // boundaries = starts of each volume plus the final end; data volumes are
+    // boundaries[i]..boundaries[i+1]; last CD volume starts at data_size.
+    let data_volume_count = boundaries.len() - 1;
+    let mut volumes: Vec<Vec<u8>> = Vec::new();
+    for index in 0..data_volume_count {
+        volumes.push(zip_bytes[boundaries[index]..boundaries[index + 1]].to_vec());
+    }
+    volumes.push(zip_bytes[data_size..].to_vec());
+    let cd_disk = volumes.len() - 1;
+
+    // Patch each central directory entry with its volume number and an offset
+    // relative to the start of that volume.
+    let mut position = 0usize;
+    for _ in 0..total_entries {
+        let entry_abs = cd_offset + position;
+        let local_abs = u32::from_le_bytes([
+            zip_bytes[entry_abs + 42],
+            zip_bytes[entry_abs + 43],
+            zip_bytes[entry_abs + 44],
+            zip_bytes[entry_abs + 45],
+        ]) as usize;
+        let mut disk = 0usize;
+        while disk + 1 < data_volume_count && local_abs >= boundaries[disk + 1] {
+            disk += 1;
+        }
+        let relative = (local_abs - boundaries[disk]) as u32;
+        let cd_local = entry_abs - data_size;
+        let cd_bytes = &mut volumes[cd_disk];
+        cd_bytes[cd_local + 34..cd_local + 36].copy_from_slice(&(disk as u16).to_le_bytes());
+        cd_bytes[cd_local + 42..cd_local + 46].copy_from_slice(&relative.to_le_bytes());
+        let name_len =
+            u16::from_le_bytes([zip_bytes[entry_abs + 28], zip_bytes[entry_abs + 29]]) as usize;
+        let extra_len =
+            u16::from_le_bytes([zip_bytes[entry_abs + 30], zip_bytes[entry_abs + 31]]) as usize;
+        let comment_len =
+            u16::from_le_bytes([zip_bytes[entry_abs + 32], zip_bytes[entry_abs + 33]]) as usize;
+        position += 46 + name_len + extra_len + comment_len;
+    }
+
+    // Patch the EOCD in the final volume.
+    let eocd_local = eocd_abs - data_size;
+    {
+        let eocd = &mut volumes[cd_disk];
+        eocd[eocd_local + 4..eocd_local + 6].copy_from_slice(&(cd_disk as u16).to_le_bytes());
+        eocd[eocd_local + 6..eocd_local + 8].copy_from_slice(&(cd_disk as u16).to_le_bytes());
+        eocd[eocd_local + 8..eocd_local + 10].copy_from_slice(&total_entries.to_le_bytes());
+        eocd[eocd_local + 16..eocd_local + 20].copy_from_slice(&0u32.to_le_bytes());
+    }
+
+    for (index, volume) in volumes.iter().enumerate() {
+        let name = if index < cd_disk {
+            format!("{base}.z{:02}", index + 1)
+        } else {
+            format!("{base}.zip")
+        };
+        fs::write(name, volume).unwrap();
+    }
+}
+
+#[test]
+fn multipart_archives_open_with_builtin_backends() {
+    let fx = Fixture::new();
+    let zip = fx.p("plain.zip");
+    let created = run(json!({
+        "operation": "create", "archive": zip, "format": "zip",
+        "paths": [fx.p("src/a.txt"), fx.p("data")]
+    }));
+    assert!(created.get("error").is_none(), "{created}");
+    let zip_bytes = fs::read(&zip).unwrap();
+
+    // 7-Zip style raw split ZIP: .zip.001, .zip.002, ...
+    let split_zip = fx.p("chunks.zip");
+    write_split_parts(&split_zip, &zip_bytes);
+    let part1 = format!("{split_zip}.001");
+    let read = run(json!({
+        "operation": "read", "archive": part1,
+        "disabledBackends": ["sevenzip"]
+    }));
+    assert!(read.get("error").is_none(), "{read}");
+    assert!(has_entry(&read, "a.txt"), "{read}");
+    assert!(has_entry(&read, "data/nested/y.txt"), "{read}");
+    assert_eq!(read["writable"], false);
+    let entry = entries(&read)
+        .into_iter()
+        .find(|entry| entry["fullPath"] == "a.txt")
+        .unwrap();
+    assert!(!entry["crc32"].as_str().unwrap().is_empty());
+    let staged = run(json!({
+        "operation": "stage", "archive": part1,
+        "disabledBackends": ["sevenzip"],
+        "items": [entry]
+    }));
+    assert!(staged.get("error").is_none(), "{staged}");
+    assert_eq!(
+        fs::read(staged["path"].as_str().unwrap()).unwrap(),
+        b"hello world"
+    );
+    fs::remove_dir_all(staged["stagingDirectory"].as_str().unwrap()).unwrap();
+    let props = run(json!({
+        "operation": "properties", "archive": part1,
+        "disabledBackends": ["sevenzip"]
+    }));
+    assert_eq!(props["multiVolume"], true, "{props}");
+    assert_eq!(
+        props["packedSize"].as_i64().unwrap(),
+        zip_bytes.len() as i64
+    );
+
+    // A stored entry spanning many volume boundaries must extract cleanly through
+    // the built-in Rust ZIP backend.
+    let payload: Vec<u8> = (0..120_000usize)
+        .map(|index| ((index * 37 + 11) & 0xff) as u8)
+        .collect();
+    fs::write(fx.p("span.bin"), &payload).unwrap();
+    let span_zip = fx.p("span.zip");
+    let created = run(json!({
+        "operation": "create", "archive": span_zip, "format": "zip",
+        "paths": [fx.p("span.bin")], "compressionLevel": 0
+    }));
+    assert!(created.get("error").is_none(), "{created}");
+    let span_bytes = fs::read(&span_zip).unwrap();
+    let span_base = fx.p("spanparts.zip");
+    for (index, chunk) in span_bytes.chunks(16 * 1024).enumerate() {
+        fs::write(format!("{span_base}.{:03}", index + 1), chunk).unwrap();
+    }
+    let span_stage = run(json!({
+        "operation": "stage", "archive": format!("{span_base}.001"),
+        "disabledBackends": ["sevenzip"],
+        "items": [{"fullPath": "span.bin", "name": "span.bin", "isDirectory": false}]
+    }));
+    assert!(span_stage.get("error").is_none(), "{span_stage}");
+    assert_eq!(
+        fs::read(span_stage["path"].as_str().unwrap()).unwrap(),
+        payload
+    );
+    fs::remove_dir_all(span_stage["stagingDirectory"].as_str().unwrap()).unwrap();
+
+    // The same raw split archive must also work through libarchive without 7z.
+    let lib_read = run(json!({
+        "operation": "read", "archive": part1,
+        "disabledBackends": ["sevenzip", "rust-zip", "rust-tar"]
+    }));
+    assert!(lib_read.get("error").is_none(), "{lib_read}");
+    assert!(has_entry(&lib_read, "data/nested/y.txt"), "{lib_read}");
+    let lib_stage = run(json!({
+        "operation": "stage", "archive": part1,
+        "disabledBackends": ["sevenzip", "rust-zip", "rust-tar"],
+        "items": [{"fullPath": "data/nested/y.txt", "name": "y.txt", "isDirectory": false}]
+    }));
+    assert!(lib_stage.get("error").is_none(), "{lib_stage}");
+    assert_eq!(
+        fs::read(lib_stage["path"].as_str().unwrap()).unwrap(),
+        b"why"
+    );
+    fs::remove_dir_all(lib_stage["stagingDirectory"].as_str().unwrap()).unwrap();
+
+    // Split .7z.001 through sevenz-turbo alone.
+    let seven = fx.p("plain.7z");
+    let created = run(json!({
+        "operation": "create", "archive": seven, "format": "7z",
+        "paths": [fx.p("src/a.txt"), fx.p("data")]
+    }));
+    assert!(created.get("error").is_none(), "{created}");
+    let seven_bytes = fs::read(&seven).unwrap();
+    let split_seven = fx.p("chunks.7z");
+    write_split_parts(&split_seven, &seven_bytes);
+    let seven_part1 = format!("{split_seven}.001");
+    let seven_read = run(json!({
+        "operation": "read", "archive": seven_part1,
+        "disabledBackends": ["sevenzip", "libarchive", "rust-zip", "rust-tar", "pigzpp"]
+    }));
+    assert!(seven_read.get("error").is_none(), "{seven_read}");
+    assert!(has_entry(&seven_read, "data/nested/y.txt"), "{seven_read}");
+    assert_eq!(seven_read["writable"], false);
+    let seven_stage = run(json!({
+        "operation": "stage", "archive": seven_part1,
+        "disabledBackends": ["sevenzip", "libarchive", "rust-zip", "rust-tar", "pigzpp"],
+        "items": [{"fullPath": "data/nested/y.txt", "name": "y.txt", "isDirectory": false}]
+    }));
+    assert!(seven_stage.get("error").is_none(), "{seven_stage}");
+    assert_eq!(
+        fs::read(seven_stage["path"].as_str().unwrap()).unwrap(),
+        b"why"
+    );
+    fs::remove_dir_all(seven_stage["stagingDirectory"].as_str().unwrap()).unwrap();
+
+    // Info-ZIP / WinZip layout: .z01, .z02, ..., .zip with per-volume offsets.
+    let zsplit_base = fx.p("split");
+    make_infozip_split_zip(&zip_bytes, &zsplit_base);
+    let zsplit_zip = format!("{zsplit_base}.zip");
+    for archive_path in [&zsplit_zip, &format!("{zsplit_base}.z01")] {
+        let zread = run(json!({
+            "operation": "read", "archive": archive_path,
+            "disabledBackends": ["sevenzip"]
+        }));
+        assert!(zread.get("error").is_none(), "{archive_path}: {zread}");
+        assert!(
+            has_entry(&zread, "src/a.txt") || has_entry(&zread, "a.txt"),
+            "{zread}"
+        );
+        assert!(has_entry(&zread, "data/nested/y.txt"), "{zread}");
+        assert_eq!(zread["writable"], false);
+        let all_entries = entries(&zread);
+        let out = fx.p(&format!("zsplit-out-{}", archive_path.ends_with(".zip")));
+        fs::create_dir_all(&out).unwrap();
+        let extracted = run(json!({
+            "operation": "extract", "archive": archive_path,
+            "disabledBackends": ["sevenzip"],
+            "items": all_entries,
+            "destination": out
+        }));
+        assert!(extracted.get("error").is_none(), "{extracted}");
+        assert_eq!(
+            fs::read(format!("{out}/a.txt")).unwrap_or_default(),
+            b"hello world"
+        );
+        assert_eq!(
+            fs::read(format!("{out}/data/x.txt")).unwrap(),
+            b"x marks the spot"
+        );
+        assert_eq!(
+            fs::read(format!("{out}/data/nested/y.txt")).unwrap(),
+            b"why"
+        );
+        let zprops = run(json!({
+            "operation": "properties", "archive": archive_path,
+            "disabledBackends": ["sevenzip"]
+        }));
+        assert_eq!(zprops["multiVolume"], true, "{zprops}");
+    }
+}
+
+#[test]
+fn appimage_backend_reads_embedded_squashfs() {
+    use std::io::{Cursor, Write};
+    let fx = Fixture::new();
+    let mut filesystem = backhand::FilesystemWriter::default();
+    filesystem
+        .push_dir("usr", backhand::NodeHeader::default())
+        .unwrap();
+    filesystem
+        .push_dir("usr/bin", backhand::NodeHeader::default())
+        .unwrap();
+    filesystem
+        .push_file(
+            Cursor::new(b"embedded payload".to_vec()),
+            "usr/bin/demo",
+            backhand::NodeHeader {
+                permissions: 0o755,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let mut image = Cursor::new(Vec::new());
+    filesystem.write(&mut image).unwrap();
+    let raw = image.into_inner();
+    let archive = fx.p("demo.AppImage");
+    let mut file = fs::File::create(&archive).unwrap();
+    // Include a decoy magic in the runtime so superblock validation is exercised.
+    file.write_all(b"\x7fELF\x02\x01\x01\x00not-a-superblock-hsqs-padding")
+        .unwrap();
+    file.write_all(&raw).unwrap();
+    drop(file);
+
+    let read = run(json!({"operation": "read", "archive": archive}));
+    assert!(read.get("error").is_none(), "{read}");
+    assert!(has_entry(&read, "usr/bin/demo"), "{read}");
+    let out = fx.p("appimage-out");
+    fs::create_dir_all(&out).unwrap();
+    let extracted = run(json!({
+        "operation": "extract", "archive": archive,
+        "items": [{"fullPath": "usr/bin/demo", "name": "demo", "isDirectory": false}],
+        "destination": out
+    }));
+    assert!(extracted.get("error").is_none(), "{extracted}");
+    assert_eq!(
+        fs::read(fx.p("appimage-out/usr/bin/demo")).unwrap(),
+        b"embedded payload"
+    );
+    let tested = run(json!({"operation": "test", "archive": archive}));
+    assert_eq!(tested["ok"], true, "{tested}");
+    assert_eq!(tested["testedEntries"], 1, "{tested}");
+}
+
+#[test]
+fn xp3_backend_reads_tool_sample_and_creates_extracts_and_tests() {
+    let fx = Fixture::new();
+    let sample = fx.p("storycraft-sample.xp3");
+    fs::write(&sample, include_bytes!("fixtures/xp3-tool-sample.xp3")).unwrap();
+    let read = run(json!({"operation": "read", "archive": sample, "backendOrder": ["xp3"]}));
+    assert!(read.get("error").is_none(), "{read}");
+    assert!(has_entry(&read, "sample.txt"), "{read}");
+    assert_eq!(read["writable"], false);
+    let destination = fx.p("sample-out");
+    fs::create_dir_all(&destination).unwrap();
+    let extracted = run(json!({
+        "operation": "extract", "archive": sample, "backendOrder": ["xp3"],
+        "items": [{"fullPath": "sample.txt", "name": "sample.txt", "isDirectory": false}],
+        "destination": destination
+    }));
+    assert!(extracted.get("error").is_none(), "{extracted}");
+    assert_eq!(fs::read(fx.p("sample-out/sample.txt")).unwrap(), b"Hello world!");
+
+    for (name, level, method) in [("stored.xp3", 0, "Store"), ("compressed.xp3", 6, "Zlib")] {
+        let archive = fx.p(name);
+        let created = run(json!({
+            "operation": "create", "archive": archive, "format": "xp3",
+            "compressionLevel": level, "paths": [fx.p("src/a.txt"), fx.p("data")]
+        }));
+        assert!(created.get("error").is_none(), "{name}: {created}");
+        assert_eq!(created["writable"], false);
+        assert!(has_entry(&created, "data/nested/y.txt"), "{created}");
+        let read = run(json!({"operation": "read", "archive": archive, "backendOrder": ["xp3"]}));
+        assert!(read.get("error").is_none(), "{name}: {read}");
+        assert!(has_entry(&read, "data/x.txt"), "{name}: {read}");
+        let props = run(json!({"operation": "properties", "archive": archive}));
+        assert_eq!(props["archiveType"], "XP3 archive", "{props}");
+        assert_eq!(props["compression"], method, "{props}");
+        let out = fx.p(&format!("{name}-out"));
+        fs::create_dir_all(&out).unwrap();
+        let extracted = run(json!({
+            "operation": "extract", "archive": archive, "backendOrder": ["xp3"],
+            "items": [{"fullPath": "data", "name": "data", "isDirectory": true}],
+            "destination": out
+        }));
+        assert!(extracted.get("error").is_none(), "{name}: {extracted}");
+        assert_eq!(
+            fs::read(fx.p(&format!("{name}-out/data/nested/y.txt"))).unwrap(),
+            b"why"
+        );
+        let tested = run(json!({"operation": "test", "archive": archive}));
+        assert_eq!(tested["ok"], true, "{name}: {tested}");
+        assert_eq!(tested["testedEntries"], 3, "{name}: {tested}");
+    }
+
+    // Standard KiriKiri archives set the 0x80000000 info flag while still
+    // storing ordinary Store/Zlib data. This must not be treated as encryption.
+    let flagged = fx.p("flagged.xp3");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let file = tokio::fs::File::create(&flagged).await.unwrap();
+        let mut writer = ::xp3::write::XP3Writer::new(
+            ::xp3::header::XP3Version::Current { minor: 1 },
+            tokio::io::BufWriter::new(file),
+        )
+        .await
+        .unwrap();
+        let mut entry = writer.file("flagged.txt".to_string(), true, Some(1)).await.unwrap();
+        tokio::io::AsyncWriteExt::write_all(&mut entry, b"readable despite flag")
+            .await
+            .unwrap();
+        entry.finish().await.unwrap();
+        writer.finish(Some(1)).await.unwrap();
+    });
+    let read = run(json!({"operation": "read", "archive": flagged, "backendOrder": ["xp3"]}));
+    assert!(read.get("error").is_none(), "{read}");
+    assert!(has_entry(&read, "flagged.txt"), "{read}");
+    let out = fx.p("flagged-out");
+    fs::create_dir_all(&out).unwrap();
+    let extracted = run(json!({
+        "operation": "extract", "archive": flagged, "backendOrder": ["xp3"],
+        "items": [{"fullPath": "flagged.txt", "name": "flagged.txt", "isDirectory": false}],
+        "destination": out
+    }));
+    assert!(extracted.get("error").is_none(), "{extracted}");
+    assert_eq!(fs::read(fx.p("flagged-out/flagged.txt")).unwrap(), b"readable despite flag");
+
+    let corrupt = fx.p("stored.xp3");
+    let mut bytes = fs::read(&corrupt).unwrap();
+    let offset = bytes
+        .windows(b"hello world".len())
+        .position(|window| window == b"hello world")
+        .expect("stored xp3 payload");
+    bytes[offset] ^= 1;
+    fs::write(&corrupt, bytes).unwrap();
+    let failed = run(json!({
+        "operation": "test", "archive": corrupt, "backendOrder": ["xp3"]
+    }));
+    assert_eq!(failed["ok"], false, "{failed}");
+    let errors = failed["errors"].as_array().unwrap();
+    assert_eq!(errors[0]["kind"], "crc", "{failed}");
+}
+
+#[test]
+fn test_archive_verifies_contents_and_reports_corruption() {
+    let fx = Fixture::new();
+    let archive = fx.p("test-check.zip");
+    let created = run(json!({
+        "operation": "create", "archive": archive, "format": "zip",
+        "compressionLevel": 0, "paths": [fx.p("src/a.txt"), fx.p("data")]
+    }));
+    assert!(created.get("error").is_none(), "{created}");
+    let result = run(json!({"operation": "test", "archive": archive}));
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(result["testedEntries"], 3, "{result}");
+
+    let mut bytes = fs::read(&archive).unwrap();
+    let offset = bytes.windows(b"hello world".len()).position(|window| window == b"hello world").unwrap();
+    bytes[offset] ^= 1;
+    fs::write(&archive, bytes).unwrap();
+    let mut cases: Vec<Vec<&str>> = vec![
+        Vec::new(),
+        vec!["rust-zip", "rust-tar", "pigzpp", "sevenzip"],
+        vec!["rust-zip", "rust-tar", "sevenzip"],
+    ];
+    if !cfg!(target_os = "windows") {
+        // The external 7z CLI is only guaranteed on the Linux test environment.
+        cases.push(vec!["rust-zip", "rust-tar", "sevenz-turbo", "rar-rs", "pigzpp", "arcmax", "libarchive"]);
+    }
+    for disabled in cases {
+        let failed = run(json!({
+            "operation": "test", "archive": archive,
+            "allowCrcErrors": true, "disabledBackends": disabled
+        }));
+        assert_eq!(failed["ok"], false, "{disabled:?}: {failed}");
+        let errors = failed["errors"].as_array().unwrap();
+        assert!(!errors.is_empty(), "{disabled:?}: {failed}");
+        assert_eq!(errors[0]["path"], "a.txt", "{disabled:?}: {failed}");
+        assert_eq!(errors[0]["kind"], "crc", "{disabled:?}: {failed}");
+    }
+}

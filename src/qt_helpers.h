@@ -1,0 +1,13 @@
+#pragma once
+
+#include <QString>
+
+// Small platform integration helpers that are not exposed by cxx-qt-lib.
+// The frontend itself (windows, dialogs, models, workflows) lives in QML.
+QString antaresClipboardLocalPaths();
+void antaresSetClipboardPaths(const QString &pathsJson);
+void antaresInstallTableWheelFilter();
+void antaresInstallLogHandler();
+bool antaresVideoThumbnail(const QString &input, const QString &output);
+bool antaresEnsureMainWindow();
+void antaresShowStartupError();

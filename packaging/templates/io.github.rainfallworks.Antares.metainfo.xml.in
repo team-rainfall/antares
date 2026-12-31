@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>@APP_ID@</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>@APP_LICENSE@</project_license>
+  <name>@APP_NAME@</name>
+  <summary>@APP_SUMMARY@</summary>
+  <summary xml:lang="zh_CN">@APP_SUMMARY_ZH_CN@</summary>
+  <summary xml:lang="zh_TW">@APP_SUMMARY_ZH_TW@</summary>
+  <description>
+    <p>@APP_DESCRIPTION@</p>
+    <p>
+      Rainfall Antares is a desktop archive manager for browsing, creating, editing and
+      extracting ZIP, 7-Zip, TAR and many other archive formats. The archive engine is
+      written in Rust and the user interface is built with Qt 6 and QML.
+    </p>
+    <p>
+      It supports password-protected archives, whole-archive and selective extraction,
+      adding files by drag and drop or clipboard, renaming and deleting entries, archive
+      and item properties, thumbnail previews, an image viewer and Simplified Chinese,
+      Traditional Chinese and English interface languages.
+    </p>
+    <ul>
+      <li>Browse archive contents with resizable, configurable columns</li>
+      <li>Create ZIP, 7z and TAR archives with optional encryption and compression levels</li>
+      <li>Extract whole archives or selected items with cancellable progress</li>
+      <li>Inspect archive and entry properties, including checksums</li>
+    </ul>
+  </description>
+  <developer id="io.github.rainfallworks">
+    <name>@APP_AUTHOR@</name>
+  </developer>
+  <url type="homepage">@APP_HOMEPAGE@</url>
+  <url type="bugtracker">@APP_BUGTRACKER@</url>
+  <launchable type="desktop-id">@APP_ID@.desktop</launchable>
+  <provides>
+    <binary>@APP_BINARY@</binary>
+  </provides>
+  <categories>
+    <category>Utility</category>
+    <category>Archiving</category>
+  </categories>
+  <keywords>
+    <keyword>archive</keyword>
+    <keyword>zip</keyword>
+    <keyword>7z</keyword>
+    <keyword>xp3</keyword>
+    <keyword>tar</keyword>
+    <keyword>extract</keyword>
+    <keyword>compress</keyword>
+  </keywords>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="@APP_VERSION@" date="@APP_RELEASE_DATE@">
+      <description>
+        <p>Initial Rust and QML release with Flatpak packaging.</p>
+      </description>
+    </release>
+  </releases>
+</component>

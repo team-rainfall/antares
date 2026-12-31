@@ -1,0 +1,23 @@
+pkgname=@APP_BINARY@
+pkgver=@APP_VERSION@
+pkgrel=1
+pkgdesc='@APP_DESCRIPTION@'
+arch=('x86_64' 'aarch64')
+url='@APP_HOMEPAGE@'
+license=('@APP_LICENSE@')
+depends=('glibc' 'gcc-libs' 'qt6-base' 'qt6-declarative' 'qt6-svg' 'qt6-multimedia' 'libarchive' '7zip' 'desktop-file-utils')
+optdepends=('flatpak: view Flatpak single-file bundles')
+makedepends=('pkgconf' 'rust' 'python')
+build() {
+    local cargo_target=${ANTARES_CARGO_TARGET_DIR:-$srcdir/build/cargo}
+    # Match the regular build environment so makepkg's timestamp does not invalidate Cargo's C++ cache.
+    env -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS -u RUSTFLAGS -u SOURCE_DATE_EPOCH \
+        make -C "$startdir/@PROJECT_DIR@" BUILD_DIR="$srcdir/build" CARGO_TARGET_DIR="$cargo_target"
+}
+
+package() {
+    local cargo_target=${ANTARES_CARGO_TARGET_DIR:-$srcdir/build/cargo}
+    env -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS -u RUSTFLAGS -u SOURCE_DATE_EPOCH \
+        make -C "$startdir/@PROJECT_DIR@" BUILD_DIR="$srcdir/build" CARGO_TARGET_DIR="$cargo_target" \
+        DESTDIR="$pkgdir" PREFIX=/usr install
+}

@@ -1,0 +1,231 @@
+Unicode True
+
+!include "MUI2.nsh"
+!include "x64.nsh"
+
+!ifndef APP_VERSION
+  !define APP_VERSION "@APP_VERSION@"
+!endif
+!ifndef SOURCE_DIR
+  !error "SOURCE_DIR must be defined to the deployed Windows directory"
+!endif
+!ifndef OUTFILE
+  !define OUTFILE "@APP_BINARY@-${APP_VERSION}-windows-x86_64-setup.exe"
+!endif
+!ifndef ICON_FILE
+  !define ICON_FILE "@APP_ID@.ico"
+!endif
+
+!define APP_NAME "@APP_NAME@"
+!define APP_EXE "@APP_BINARY@.exe"
+!define APP_PUBLISHER "@APP_AUTHOR@"
+!define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
+!define APP_PATH_KEY "Software\Microsoft\Windows\CurrentVersion\App Paths\${APP_EXE}"
+
+Name "${APP_NAME} ${APP_VERSION}"
+OutFile "${OUTFILE}"
+InstallDir "$PROGRAMFILES64\${APP_NAME}"
+InstallDirRegKey HKLM "Software\${APP_NAME}" "InstallDir"
+RequestExecutionLevel admin
+SetCompressor /SOLID zlib
+BrandingText "${APP_NAME}"
+ShowInstDetails show
+ShowUnInstDetails show
+
+VIProductVersion "${APP_VERSION}.0"
+VIAddVersionKey /LANG=1033 "ProductName" "${APP_NAME}"
+VIAddVersionKey /LANG=1033 "FileDescription" "@APP_DESCRIPTION@"
+VIAddVersionKey /LANG=1033 "FileVersion" "${APP_VERSION}"
+VIAddVersionKey /LANG=1033 "ProductVersion" "${APP_VERSION}"
+VIAddVersionKey /LANG=1033 "CompanyName" "${APP_PUBLISHER}"
+VIAddVersionKey /LANG=1033 "LegalCopyright" "@APP_COPYRIGHT@"
+
+!define MUI_ICON "${ICON_FILE}"
+!define MUI_UNICON "${ICON_FILE}"
+!define MUI_ABORTWARNING
+!define MUI_FINISHPAGE_RUN "$INSTDIR\${APP_EXE}"
+
+!insertmacro MUI_PAGE_WELCOME
+!ifdef LICENSE_FILE
+!insertmacro MUI_PAGE_LICENSE "${LICENSE_FILE}"
+!endif
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_COMPONENTS
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+
+!insertmacro MUI_LANGUAGE "English"
+!insertmacro MUI_LANGUAGE "SimpChinese"
+!insertmacro MUI_LANGUAGE "TradChinese"
+
+LangString SecMain ${LANG_ENGLISH} "${APP_NAME} (required)"
+LangString SecMain ${LANG_SIMPCHINESE} "${APP_NAME}（必需）"
+LangString SecMain ${LANG_TRADCHINESE} "${APP_NAME}（必要）"
+LangString SecDesktop ${LANG_ENGLISH} "Desktop shortcut"
+LangString SecDesktop ${LANG_SIMPCHINESE} "创建桌面快捷方式"
+LangString SecDesktop ${LANG_TRADCHINESE} "建立桌面捷徑"
+LangString UninstallShortcut ${LANG_ENGLISH} "Uninstall ${APP_NAME}"
+LangString UninstallShortcut ${LANG_SIMPCHINESE} "卸载 ${APP_NAME}"
+LangString UninstallShortcut ${LANG_TRADCHINESE} "解除安裝 ${APP_NAME}"
+LangString UnsupportedArch ${LANG_ENGLISH} "${APP_NAME} requires a 64-bit Windows system."
+LangString UnsupportedArch ${LANG_SIMPCHINESE} "${APP_NAME} 需要 64 位 Windows 系统。"
+LangString UnsupportedArch ${LANG_TRADCHINESE} "${APP_NAME} 需要 64 位元 Windows 系統。"
+LangString ShellOpenVerb ${LANG_ENGLISH} "Open with ${APP_NAME}"
+LangString ShellOpenVerb ${LANG_SIMPCHINESE} "使用 ${APP_NAME} 打开"
+LangString ShellOpenVerb ${LANG_TRADCHINESE} "使用 ${APP_NAME} 開啟"
+LangString ShellExtractVerb ${LANG_ENGLISH} "Extract to Current Folder"
+LangString ShellExtractVerb ${LANG_SIMPCHINESE} "解压到当前文件夹"
+LangString ShellExtractVerb ${LANG_TRADCHINESE} "解壓縮到目前資料夾"
+LangString ShellCompressVerb ${LANG_ENGLISH} "Compress with ${APP_NAME}…"
+LangString ShellCompressVerb ${LANG_SIMPCHINESE} "使用 ${APP_NAME} 压缩…"
+LangString ShellCompressVerb ${LANG_TRADCHINESE} "使用 ${APP_NAME} 壓縮…"
+
+!macro RegisterArchiveExtension EXT
+  WriteRegStr HKCR "SystemFileAssociations\${EXT}\shell\RainfallAntaresOpen" "" "$(ShellOpenVerb)"
+  WriteRegStr HKCR "SystemFileAssociations\${EXT}\shell\RainfallAntaresOpen" "Icon" "$INSTDIR\${APP_EXE},0"
+  WriteRegStr HKCR "SystemFileAssociations\${EXT}\shell\RainfallAntaresOpen\command" "" '"$INSTDIR\${APP_EXE}" "%1"'
+  WriteRegStr HKCR "SystemFileAssociations\${EXT}\shell\RainfallAntaresExtract" "" "$(ShellExtractVerb)"
+  WriteRegStr HKCR "SystemFileAssociations\${EXT}\shell\RainfallAntaresExtract" "Icon" "$INSTDIR\${APP_EXE},0"
+  WriteRegStr HKCR "SystemFileAssociations\${EXT}\shell\RainfallAntaresExtract\command" "" '"$INSTDIR\${APP_EXE}" --extract-here "%1"'
+!macroend
+
+!macro UnregisterArchiveExtension EXT
+  DeleteRegKey HKCR "SystemFileAssociations\${EXT}\shell\RainfallAntaresOpen"
+  DeleteRegKey HKCR "SystemFileAssociations\${EXT}\shell\RainfallAntaresExtract"
+!macroend
+
+Function .onInit
+  SetShellVarContext all
+  SetRegView 64
+  ${IfNot} ${RunningX64}
+    MessageBox MB_ICONSTOP "$(UnsupportedArch)"
+    Abort
+  ${EndIf}
+FunctionEnd
+
+Function un.onInit
+  SetShellVarContext all
+  SetRegView 64
+FunctionEnd
+
+Section "$(SecMain)" SecMain
+  SectionIn RO
+  SetOutPath "$INSTDIR"
+  File /r "${SOURCE_DIR}\*"
+
+  WriteUninstaller "$INSTDIR\uninstall.exe"
+
+  CreateDirectory "$SMPROGRAMS\${APP_NAME}"
+  CreateShortcut "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"
+  CreateShortcut "$SMPROGRAMS\${APP_NAME}\$(UninstallShortcut).lnk" "$INSTDIR\uninstall.exe"
+
+  WriteRegStr HKLM "Software\${APP_NAME}" "InstallDir" "$INSTDIR"
+  WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayName" "${APP_NAME}"
+  WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayVersion" "${APP_VERSION}"
+  WriteRegStr HKLM "${UNINSTALL_KEY}" "Publisher" "${APP_PUBLISHER}"
+  WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\${APP_EXE}"
+  WriteRegStr HKLM "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKLM "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
+  WriteRegStr HKLM "${UNINSTALL_KEY}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
+  WriteRegDWORD HKLM "${UNINSTALL_KEY}" "NoModify" 1
+  WriteRegDWORD HKLM "${UNINSTALL_KEY}" "NoRepair" 1
+
+  WriteRegStr HKLM "${APP_PATH_KEY}" "" "$INSTDIR\${APP_EXE}"
+  WriteRegStr HKLM "${APP_PATH_KEY}" "Path" "$INSTDIR"
+
+  ; Explorer context menu entries (Windows 10/11 classic menu)
+  WriteRegStr HKCR "*\shell\RainfallAntaresCompress" "" "$(ShellCompressVerb)"
+  WriteRegStr HKCR "*\shell\RainfallAntaresCompress" "Icon" "$INSTDIR\${APP_EXE},0"
+  WriteRegStr HKCR "*\shell\RainfallAntaresCompress\command" "" '"$INSTDIR\${APP_EXE}" --compress "%1"'
+  WriteRegStr HKCR "Directory\shell\RainfallAntaresCompress" "" "$(ShellCompressVerb)"
+  WriteRegStr HKCR "Directory\shell\RainfallAntaresCompress" "Icon" "$INSTDIR\${APP_EXE},0"
+  WriteRegStr HKCR "Directory\shell\RainfallAntaresCompress\command" "" '"$INSTDIR\${APP_EXE}" --compress "%1"'
+  WriteRegStr HKCR "Directory\Background\shell\RainfallAntaresCompress" "" "$(ShellCompressVerb)"
+  WriteRegStr HKCR "Directory\Background\shell\RainfallAntaresCompress" "Icon" "$INSTDIR\${APP_EXE},0"
+  WriteRegStr HKCR "Directory\Background\shell\RainfallAntaresCompress\command" "" '"$INSTDIR\${APP_EXE}" --compress "%V"'
+
+  WriteRegStr HKCR "Applications\${APP_EXE}" "FriendlyAppName" "${APP_NAME}"
+  WriteRegStr HKCR "Applications\${APP_EXE}" "ApplicationIcon" "$INSTDIR\${APP_EXE},0"
+  WriteRegStr HKCR "Applications\${APP_EXE}\shell\open\command" "" '"$INSTDIR\${APP_EXE}" "%1"'
+
+  !insertmacro RegisterArchiveExtension ".zip"
+  !insertmacro RegisterArchiveExtension ".7z"
+  !insertmacro RegisterArchiveExtension ".rar"
+  !insertmacro RegisterArchiveExtension ".arc"
+  !insertmacro RegisterArchiveExtension ".xp3"
+  !insertmacro RegisterArchiveExtension ".appimage"
+  !insertmacro RegisterArchiveExtension ".flatpak"
+  !insertmacro RegisterArchiveExtension ".tar"
+  !insertmacro RegisterArchiveExtension ".gz"
+  !insertmacro RegisterArchiveExtension ".tgz"
+  !insertmacro RegisterArchiveExtension ".bz2"
+  !insertmacro RegisterArchiveExtension ".tbz2"
+  !insertmacro RegisterArchiveExtension ".xz"
+  !insertmacro RegisterArchiveExtension ".txz"
+  !insertmacro RegisterArchiveExtension ".zst"
+  !insertmacro RegisterArchiveExtension ".tzst"
+  !insertmacro RegisterArchiveExtension ".lzma"
+  !insertmacro RegisterArchiveExtension ".lz4"
+  !insertmacro RegisterArchiveExtension ".lzip"
+  !insertmacro RegisterArchiveExtension ".iso"
+  !insertmacro RegisterArchiveExtension ".cab"
+  !insertmacro RegisterArchiveExtension ".arj"
+  !insertmacro RegisterArchiveExtension ".lha"
+  !insertmacro RegisterArchiveExtension ".xar"
+  !insertmacro RegisterArchiveExtension ".cpio"
+  !insertmacro RegisterArchiveExtension ".deb"
+  !insertmacro RegisterArchiveExtension ".rpm"
+  !insertmacro RegisterArchiveExtension ".jar"
+SectionEnd
+
+Section "$(SecDesktop)" SecDesktop
+  CreateShortcut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"
+SectionEnd
+
+Section "Uninstall"
+  SetShellVarContext all
+  Delete "$DESKTOP\${APP_NAME}.lnk"
+  RMDir /r "$SMPROGRAMS\${APP_NAME}"
+  DeleteRegKey HKLM "${UNINSTALL_KEY}"
+  DeleteRegKey HKLM "Software\${APP_NAME}"
+  DeleteRegKey HKLM "${APP_PATH_KEY}"
+
+  DeleteRegKey HKCR "*\shell\RainfallAntaresCompress"
+  DeleteRegKey HKCR "Directory\shell\RainfallAntaresCompress"
+  DeleteRegKey HKCR "Directory\Background\shell\RainfallAntaresCompress"
+  DeleteRegKey HKCR "Applications\${APP_EXE}"
+
+  !insertmacro UnregisterArchiveExtension ".zip"
+  !insertmacro UnregisterArchiveExtension ".7z"
+  !insertmacro UnregisterArchiveExtension ".rar"
+  !insertmacro UnregisterArchiveExtension ".arc"
+  !insertmacro UnregisterArchiveExtension ".xp3"
+  !insertmacro UnregisterArchiveExtension ".appimage"
+  !insertmacro UnregisterArchiveExtension ".flatpak"
+  !insertmacro UnregisterArchiveExtension ".tar"
+  !insertmacro UnregisterArchiveExtension ".gz"
+  !insertmacro UnregisterArchiveExtension ".tgz"
+  !insertmacro UnregisterArchiveExtension ".bz2"
+  !insertmacro UnregisterArchiveExtension ".tbz2"
+  !insertmacro UnregisterArchiveExtension ".xz"
+  !insertmacro UnregisterArchiveExtension ".txz"
+  !insertmacro UnregisterArchiveExtension ".zst"
+  !insertmacro UnregisterArchiveExtension ".tzst"
+  !insertmacro UnregisterArchiveExtension ".lzma"
+  !insertmacro UnregisterArchiveExtension ".lz4"
+  !insertmacro UnregisterArchiveExtension ".lzip"
+  !insertmacro UnregisterArchiveExtension ".iso"
+  !insertmacro UnregisterArchiveExtension ".cab"
+  !insertmacro UnregisterArchiveExtension ".arj"
+  !insertmacro UnregisterArchiveExtension ".lha"
+  !insertmacro UnregisterArchiveExtension ".xar"
+  !insertmacro UnregisterArchiveExtension ".cpio"
+  !insertmacro UnregisterArchiveExtension ".deb"
+  !insertmacro UnregisterArchiveExtension ".rpm"
+  !insertmacro UnregisterArchiveExtension ".jar"
+
+  RMDir /r "$INSTDIR"
+SectionEnd

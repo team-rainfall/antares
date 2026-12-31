@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+
+appdir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+export LD_LIBRARY_PATH="$appdir/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export PATH="$appdir/usr/bin:$PATH"
+export ANTARES_QT_STYLE="${ANTARES_QT_STYLE:-Fusion}"
+exec "$appdir/usr/bin/rainfall-antares" "$@"
