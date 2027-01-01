@@ -464,6 +464,18 @@
             <translation>Interface Language</translation>
         </message>
         <message>
+            <source>main.view</source>
+            <translation>View</translation>
+        </message>
+        <message>
+            <source>main.view_normal</source>
+            <translation>Normal</translation>
+        </message>
+        <message>
+            <source>main.view_tree</source>
+            <translation>Tree</translation>
+        </message>
+        <message>
             <source>main.file_list_scale</source>
             <translation>File List Scale</translation>
         </message>

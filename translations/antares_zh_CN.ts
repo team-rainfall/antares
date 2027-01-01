@@ -464,6 +464,18 @@
             <translation>界面语言</translation>
         </message>
         <message>
+            <source>main.view</source>
+            <translation>视图</translation>
+        </message>
+        <message>
+            <source>main.view_normal</source>
+            <translation>普通</translation>
+        </message>
+        <message>
+            <source>main.view_tree</source>
+            <translation>树形</translation>
+        </message>
+        <message>
             <source>main.file_list_scale</source>
             <translation>文件列表缩放</translation>
         </message>

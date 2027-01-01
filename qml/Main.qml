@@ -44,6 +44,9 @@ ApplicationWindow {
     property var renameTargets: []
     property string lastArchive: ""
     property real tableScale: 1.0
+    property string viewMode: "normal"
+    readonly property bool treeView: viewMode === "tree"
+    property var treeExpanded: ({})
     property var backendOrder: ["rust-zip", "rust-tar", "sevenz-turbo", "rar-rs", "pigzpp", "arcmax", "xp3", "appimage", "flatpak", "libarchive", "sevenzip"]
     property var disabledBackends: []
     readonly property var allBackends: ["rust-zip", "rust-tar", "sevenz-turbo", "rar-rs", "pigzpp", "arcmax", "xp3", "appimage", "flatpak", "libarchive", "sevenzip"]
@@ -54,13 +57,14 @@ ApplicationWindow {
     readonly property real previewSizeLimitBytes: behaviorSettings.previewSizeLimitEnabled
         ? Math.max(1, Math.min(1024, Math.round(Number(behaviorSettings.previewSizeLimitMb) || 32))) * 1024 * 1024
         : -1
-    property var rows: buildRows(entries, currentPath, searchText, sortKey, sortAscending)
+    property var rows: buildRows(entries, currentPath, searchText, sortKey, sortAscending, treeView, treeExpanded)
 
     Settings {
         id: generalSettings
         property string language: ""
         property bool showInformationPanel: true
         property bool useImageViewer: true
+        property string viewMode: "normal"
     }
     Settings {
         id: behaviorSettings
@@ -141,6 +145,14 @@ ApplicationWindow {
             root.adjustTableScale(direction * 0.1);
         }
         return true;
+    }
+    function handleTableWheelPan(globalX, globalY, angleDeltaX, angleDeltaY, shift) {
+        if (!root.treeView || !archiveTable || !archiveTable.visible) return false;
+        var point = archiveTable.mapFromGlobal(globalX, globalY);
+        if (!point || point.x < 0 || point.y < 0 || point.x > archiveTable.width || point.y > archiveTable.height) return false;
+        var delta = angleDeltaX !== 0 ? angleDeltaX : (shift ? angleDeltaY : 0);
+        if (delta === 0) return false;
+        return archiveTable.panHorizontal(delta);
     }
     function parseArraySetting(text, fallback) {
         try {
@@ -338,7 +350,137 @@ ApplicationWindow {
         }
         return ascending ? result : -result;
     }
-    function buildRows(entries, currentPath, searchText, sortKey, sortAscending) {
+    function decorateRow(item, fullPath, depth, hasChildren, expanded) {
+        var itemName = item.name || "";
+        var lowerName = String(itemName).toLowerCase();
+        var isDir = !!item.isDirectory;
+        var row = {
+            entry: item,
+            fullPath: fullPath,
+            name: itemName,
+            isDir: isDir,
+            isVideo: !isDir && isVideoName(itemName),
+            lowerName: lowerName,
+            depth: depth || 0,
+            hasChildren: !!hasChildren,
+            treeExpanded: isDir && !!hasChildren && !!expanded
+        };
+        if (sortKey === "size") row.sortValue = integerOr(item.size, 0);
+        else if (sortKey === "packedSize") row.sortValue = integerOr(item.packedSize, -1);
+        else if (sortKey === "ratio") row.sortValue = ratioValue(item);
+        else if (sortKey === "modified") {
+            var modifiedDate = parseDate(item.modified);
+            row.sortValue = modifiedDate ? modifiedDate.getTime() : 0;
+        } else if (sortKey === "encrypted") row.sortValue = item.encrypted ? 1 : 0;
+        else if (sortKey !== "name") row.sortText = displayValue(row, sortKey).toLowerCase();
+        return row;
+    }
+    function buildTreeRows(entries, currentPath, searchText, sortKey, sortAscending, expandedPaths) {
+        var prefix = currentPath ? currentPath + "/" : "";
+        var list = Array.isArray(entries) ? entries : [];
+        var nodes = ({});
+        var parents = ({});
+        var children = ({});
+        var childSeen = ({});
+        var order = [];
+        function addChild(parent, path) {
+            if (!children[parent]) children[parent] = [];
+            if (!childSeen[parent]) childSeen[parent] = ({});
+            if (!childSeen[parent][path]) {
+                childSeen[parent][path] = true;
+                children[parent].push(path);
+            }
+        }
+        for (var i = 0; i < list.length; ++i) {
+            var entry = list[i];
+            if (!entry) continue;
+            var path = entry.fullPath || "";
+            if (path.indexOf(prefix) !== 0 || path === currentPath) continue;
+            var relative = path.slice(prefix.length);
+            if (!relative) continue;
+            var parts = relative.split("/");
+            var current = currentPath;
+            for (var p = 0; p < parts.length; ++p) {
+                var part = parts[p];
+                if (!part) continue;
+                var full = current ? current + "/" + part : part;
+                var isFinal = p === parts.length - 1;
+                if (!nodes[full]) {
+                    nodes[full] = isFinal ? entry : {
+                        fullPath: full,
+                        name: part,
+                        isDirectory: true
+                    };
+                    parents[full] = current;
+                    order.push(full);
+                    addChild(current, full);
+                } else if (isFinal) {
+                    nodes[full] = entry;
+                }
+                current = full;
+            }
+        }
+        var searchLower = searchText ? String(searchText).toLowerCase() : "";
+        var hasSearch = searchLower.length > 0;
+        var subtreeMatch = ({});
+        if (hasSearch) {
+            for (var s = 0; s < order.length; ++s) {
+                var sp = order[s];
+                var sn = String(nodes[sp].name || sp.slice(sp.lastIndexOf("/") + 1)).toLowerCase();
+                if (sn.indexOf(searchLower) >= 0) subtreeMatch[sp] = true;
+            }
+            var sortedPaths = order.slice();
+            sortedPaths.sort(function(a, b) { return b.length - a.length; });
+            for (var m = 0; m < sortedPaths.length; ++m) {
+                var mp = sortedPaths[m];
+                if (!subtreeMatch[mp]) continue;
+                var parentPath = parents[mp];
+                if (parentPath && parentPath !== currentPath && nodes[parentPath]) {
+                    subtreeMatch[parentPath] = true;
+                }
+            }
+        }
+        var visibleChildCount = ({});
+        for (var v = 0; v < order.length; ++v) {
+            var vp = order[v];
+            var vkids = children[vp] || [];
+            var count = 0;
+            for (var w = 0; w < vkids.length; ++w) {
+                if (!hasSearch || subtreeMatch[vkids[w]]) ++count;
+            }
+            visibleChildCount[vp] = count;
+        }
+        var expandedMap = expandedPaths && typeof expandedPaths === "object" ? expandedPaths : ({});
+        var result = [];
+        function emitChildren(parentPath, depth) {
+            var kids = children[parentPath] || [];
+            var levelRows = [];
+            for (var k = 0; k < kids.length; ++k) {
+                var childPath = kids[k];
+                if (hasSearch && !subtreeMatch[childPath]) continue;
+                var item = nodes[childPath];
+                if (!item) continue;
+                var isDir = !!item.isDirectory;
+                var hasChildren = isDir && visibleChildCount[childPath] > 0;
+                var expanded = isDir && hasChildren &&
+                    ((hasSearch && subtreeMatch[childPath]) || !!expandedMap[childPath]);
+                var row = decorateRow(item, childPath, depth, hasChildren, expanded);
+                levelRows.push(row);
+            }
+            levelRows.sort(function(a, b) { return compareRows(a, b, sortKey, sortAscending); });
+            for (var r = 0; r < levelRows.length; ++r) {
+                var currentRow = levelRows[r];
+                result.push(currentRow);
+                if (currentRow.isDir && currentRow.hasChildren && currentRow.treeExpanded) {
+                    emitChildren(currentRow.fullPath, depth + 1);
+                }
+            }
+        }
+        emitChildren(currentPath, 0);
+        return result;
+    }
+    function buildRows(entries, currentPath, searchText, sortKey, sortAscending, treeMode, expandedPaths) {
+        if (treeMode) return buildTreeRows(entries, currentPath, searchText, sortKey, sortAscending, expandedPaths);
         var prefix = currentPath ? currentPath + "/" : "";
         var visible = ({});
         var order = [];
@@ -371,23 +513,7 @@ ApplicationWindow {
             var lowerName = String(itemName).toLowerCase();
             if (searchLower && lowerName.indexOf(searchLower) < 0) continue;
             var fullPath = item.fullPath || "";
-            var isDir = !!item.isDirectory;
-            var row = {
-                entry: item,
-                fullPath: fullPath,
-                name: itemName,
-                isDir: isDir,
-                isVideo: !isDir && isVideoName(itemName),
-                lowerName: lowerName
-            };
-            if (sortKey === "size") row.sortValue = integerOr(item.size, 0);
-            else if (sortKey === "packedSize") row.sortValue = integerOr(item.packedSize, -1);
-            else if (sortKey === "ratio") row.sortValue = ratioValue(item);
-            else if (sortKey === "modified") {
-                var modifiedDate = parseDate(item.modified);
-                row.sortValue = modifiedDate ? modifiedDate.getTime() : 0;
-            } else if (sortKey === "encrypted") row.sortValue = item.encrypted ? 1 : 0;
-            else if (sortKey !== "name") row.sortText = displayValue(row, sortKey).toLowerCase();
+            var row = decorateRow(item, fullPath, 0, false, false);
             rows.push(row);
         }
         rows.sort(function(a, b) { return compareRows(a, b, sortKey, sortAscending); });
@@ -451,6 +577,8 @@ ApplicationWindow {
         columnWidths = parseColumnWidths(uiSettings.columnWidths);
         sortKey = uiSettings.sortKey || "name";
         sortAscending = uiSettings.sortAscending !== false;
+        viewMode = generalSettings.viewMode === "tree" ? "tree" : "normal";
+        generalSettings.viewMode = viewMode;
         showInformationPanel = generalSettings.showInformationPanel !== false;
         tableScale = normalizeTableScale(uiSettings.tableScale > 0 ? uiSettings.tableScale : 1.0);
         uiSettings.tableScale = tableScale;
@@ -465,12 +593,14 @@ ApplicationWindow {
             y = uiSettings.windowY;
         }
     }
-    function applySettings(language, showInfo, allowCrc, trailingSlash, scale, order, disabled, previewLimit, previewLimitMb, previewVideos) {
+    function applySettings(language, showInfo, allowCrc, trailingSlash, scale, order, disabled, previewLimit, previewLimitMb, previewVideos, viewModeValue) {
         var previousLimit = root.previewSizeLimitBytes;
         var previousVideos = behaviorSettings.previewVideos;
         generalSettings.language = language;
         generalSettings.showInformationPanel = showInfo;
         generalSettings.useImageViewer = settingsDialog.useImageViewer;
+        viewMode = viewModeValue === "tree" ? "tree" : "normal";
+        generalSettings.viewMode = viewMode;
         behaviorSettings.allowCrcErrors = allowCrc;
         behaviorSettings.trailingSlashDirectories = trailingSlash;
         behaviorSettings.previewSizeLimitEnabled = previewLimit;
@@ -494,7 +624,7 @@ ApplicationWindow {
         settingsDialog.openSettings(generalSettings.language, showInformationPanel,
             behaviorSettings.allowCrcErrors, behaviorSettings.trailingSlashDirectories, root.tableScale,
             root.backendOrder, root.disabledBackends, behaviorSettings.previewSizeLimitEnabled,
-            behaviorSettings.previewSizeLimitMb, behaviorSettings.previewVideos);
+            behaviorSettings.previewSizeLimitMb, behaviorSettings.previewVideos, root.viewMode);
     }
     function toggleInformationPanel() {
         showInformationPanel = !showInformationPanel;
@@ -550,6 +680,7 @@ ApplicationWindow {
             root.currentPath = App.current_path;
             if (archiveChanged) {
                 root.searchText = "";
+                root.treeExpanded = ({});
                 if (searchField.text.length > 0) searchField.text = "";
             }
             Qt.callLater(function() { archiveTable.focusTable(); archiveTable.schedulePreviews(); });
@@ -707,12 +838,21 @@ ApplicationWindow {
         if (slash >= 0) navigate(path.slice(0, slash));
         else if (path.length > 0) navigate("");
     }
+    function toggleTreeExpanded(path) {
+        if (!path) return;
+        var next = ({});
+        for (var key in treeExpanded) next[key] = treeExpanded[key];
+        if (next[path]) delete next[path];
+        else next[path] = true;
+        treeExpanded = next;
+    }
     function activateSelection() {
         var items = selectedItems();
         if (items.length !== 1 || App.busy) return;
         var entry = items[0];
         if (entry.isDirectory) {
-            navigate(entry.fullPath);
+            if (treeView) toggleTreeExpanded(entry.fullPath);
+            else navigate(entry.fullPath);
         } else {
             stageSelection(false, items, entry);
         }
@@ -1314,6 +1454,8 @@ ApplicationWindow {
                         selectedPaths: root.selectedPaths
                         sortKey: root.sortKey
                         sortAscending: root.sortAscending
+                        treeMode: root.treeView
+                        onTreeExpandRequested: function(path) { root.toggleTreeExpanded(path); }
                         onSelectionChanged: function(paths) { root.selectedPaths = paths; }
                         onSortRequested: function(key) { root.requestSort(key); }
                         onColumnVisibilityToggled: function(key, visible) { root.toggleColumn(key, visible); }
@@ -1564,8 +1706,8 @@ ApplicationWindow {
         tableScale: root.tableScale
         savedPasswords: root.savedPasswords
         onClearSavedPasswords: root.clearSavedPasswords()
-        onAcceptedSettings: function(language, showInfo, allowCrc, trailingSlash, scale, order, disabled, previewLimit, previewLimitMb, previewVideos) {
-            root.applySettings(language, showInfo, allowCrc, trailingSlash, scale, order, disabled, previewLimit, previewLimitMb, previewVideos);
+        onAcceptedSettings: function(language, showInfo, allowCrc, trailingSlash, scale, order, disabled, previewLimit, previewLimitMb, previewVideos, viewModeValue) {
+            root.applySettings(language, showInfo, allowCrc, trailingSlash, scale, order, disabled, previewLimit, previewLimitMb, previewVideos, viewModeValue);
         }
     }
     Loader {

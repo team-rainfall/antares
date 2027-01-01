@@ -276,16 +276,34 @@ protected:
         if (event->type() != QEvent::Wheel)
             return false;
         auto *wheel = static_cast<QWheelEvent *>(event);
-        if (!wheel->modifiers().testFlag(Qt::ControlModifier))
-            return false;
         const QPointF position = wheel->globalPosition();
+        if (wheel->modifiers().testFlag(Qt::ControlModifier)) {
+            QVariant handled(false);
+            const bool invoked = QMetaObject::invokeMethod(
+                watched, "handleTableWheel", Qt::DirectConnection,
+                Q_RETURN_ARG(QVariant, handled),
+                Q_ARG(QVariant, QVariant(position.x())),
+                Q_ARG(QVariant, QVariant(position.y())),
+                Q_ARG(QVariant, QVariant(wheel->angleDelta().y())));
+            if (invoked && handled.toBool()) {
+                wheel->accept();
+                return true;
+            }
+            return false;
+        }
+        const QPoint delta = wheel->angleDelta();
+        const bool shift = wheel->modifiers().testFlag(Qt::ShiftModifier);
+        if (delta.x() == 0 && !shift)
+            return false;
         QVariant handled(false);
         const bool invoked = QMetaObject::invokeMethod(
-            watched, "handleTableWheel", Qt::DirectConnection,
+            watched, "handleTableWheelPan", Qt::DirectConnection,
             Q_RETURN_ARG(QVariant, handled),
             Q_ARG(QVariant, QVariant(position.x())),
             Q_ARG(QVariant, QVariant(position.y())),
-            Q_ARG(QVariant, QVariant(wheel->angleDelta().y())));
+            Q_ARG(QVariant, QVariant(delta.x())),
+            Q_ARG(QVariant, QVariant(delta.y())),
+            Q_ARG(QVariant, shift));
         if (invoked && handled.toBool()) {
             wheel->accept();
             return true;

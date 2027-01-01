@@ -13,12 +13,13 @@ Dialog {
     property bool previewLimitEnabled: true
     property int previewLimitMb: 32
     property bool previewVideos: true
+    property string viewMode: "normal"
     property real tableScale: 1.0
     property var backendOrder: []
     property var disabledBackends: []
     property var savedPasswords: []
     signal clearSavedPasswords()
-    signal acceptedSettings(string language, bool showInfo, bool allowCrc, bool trailingSlash, real scale, var order, var disabled, bool previewLimit, int previewLimitMb, bool previewVideos)
+    signal acceptedSettings(string language, bool showInfo, bool allowCrc, bool trailingSlash, real scale, var order, var disabled, bool previewLimit, int previewLimitMb, bool previewVideos, string viewMode)
 
     modal: true
     title: I18n.t("main.settings")
@@ -26,11 +27,12 @@ Dialog {
     anchors.centerIn: Overlay.overlay
     width: Math.min(700, Overlay.overlay ? Overlay.overlay.width - 40 : 660)
 
-    function openSettings(languageCode, showInfo, allowCrc, trailingSlash, scaleValue, order, disabled, previewLimit, previewLimitMb, previewVideos) {
+    function openSettings(languageCode, showInfo, allowCrc, trailingSlash, scaleValue, order, disabled, previewLimit, previewLimitMb, previewVideos, viewModeValue) {
         languageBox.currentIndex = 0;
         for (var i = 0; i < languageBox.model.length; ++i) {
             if (languageBox.model[i].value === languageCode) { languageBox.currentIndex = i; break; }
         }
+        viewBox.currentIndex = viewModeValue === "tree" ? 1 : 0;
         showInfoBox.checked = showInfo;
         crcBox.checked = allowCrc;
         slashBox.checked = trailingSlash;
@@ -105,6 +107,17 @@ Dialog {
                         ]
                         textRole: "text"
                         valueRole: "value"
+                    }
+                    Label { text: I18n.t("main.view") }
+                    ComboBox {
+                        id: viewBox
+                        Layout.fillWidth: true
+                        textRole: "text"
+                        valueRole: "value"
+                        model: [
+                            { text: I18n.t("main.view_normal"), value: "normal" },
+                            { text: I18n.t("main.view_tree"), value: "tree" }
+                        ]
                     }
                     Label { text: I18n.t("main.file_list_scale") }
                     RowLayout {
@@ -327,9 +340,10 @@ Dialog {
                 highlighted: true
                 onClicked: {
                     var code = languageBox.currentIndex >= 0 ? languageBox.model[languageBox.currentIndex].value : "";
+                    var mode = viewBox.currentIndex >= 0 ? viewBox.model[viewBox.currentIndex].value : "normal";
                     dialog.close();
                     dialog.acceptedSettings(code, showInfoBox.checked, crcBox.checked, slashBox.checked, scaleSlider.value, backendOrder, disabledBackends,
-                        previewLimitBox.checked, previewLimitSpin.value, previewVideoBox.checked);
+                        previewLimitBox.checked, previewLimitSpin.value, previewVideoBox.checked, mode);
                 }
             }
         }

@@ -18,6 +18,11 @@ Item {
     property var selectedPaths: []
     property string sortKey: "name"
     property bool sortAscending: true
+    property bool treeMode: false
+    property real contentWidth: 0
+    readonly property real viewportWidth: Math.max(0, width - 2)
+    readonly property real treeIndentWidth: Math.max(12, Math.round(18 * scaleFactor))
+    readonly property real treeArrowWidth: Math.max(12, Math.round(16 * scaleFactor))
     property color baseColor: palette.base
     property color alternateColor: palette.alternateBase
     property color textColor: palette.text
@@ -43,6 +48,7 @@ Item {
     signal contextMenuRequested(real x, real y, string fullPath)
     signal previewsRequested(string entriesJson)
     signal dragOutRequested(var paths)
+    signal treeExpandRequested(string fullPath)
 
     readonly property var allColumns: [
         { key: "name", label: "main.name", width: 320, right: false },
@@ -79,13 +85,72 @@ Item {
         var count = Math.max(1, columnKeys.length);
         return Math.max(8, Math.min(Math.round(60 * scaleFactor), Math.floor(Math.max(0, width) / count)));
     }
-    function fitColumns() {
-        if (!columnKeys || columnKeys.length === 0 || width <= 0) {
+    function measureText(text) {
+        measureMetrics.text = text || "";
+        return measureMetrics.advanceWidth;
+    }
+    function fitTreeColumns() {
+        if (!columnKeys || columnKeys.length === 0 || viewportWidth <= 0) {
             widths = [];
+            contentWidth = Math.max(0, viewportWidth);
             return;
         }
         var count = columnKeys.length;
-        var available = Math.floor(width);
+        var available = Math.floor(viewportWidth);
+        var minimum = Math.max(24, Math.round(44 * scaleFactor));
+        var desired = [];
+        for (var i = 0; i < count; ++i) {
+            var key = columnKeys[i];
+            var header = I18n.t(columnSpec(key).label) + (sortKey === key ? "  ▲" : "");
+            var width = measureText(header) + cellTextMargin * 2;
+            if (key === "name") width = Math.max(width, defaultWidth(key) * scaleFactor);
+            else width = Math.max(minimum, width);
+            desired.push(Math.ceil(width));
+        }
+        var rowList = rows || [];
+        for (var r = 0; r < rowList.length; ++r) {
+            var row = rowList[r];
+            if (!row) continue;
+            for (var c = 0; c < count; ++c) {
+                var colKey = columnKeys[c];
+                var text = displayText(row, colKey);
+                if (!text) continue;
+                var textWidth = measureText(text);
+                if (colKey === "name") {
+                    var indent = (row.depth || 0) * treeIndentWidth;
+                    textWidth += nameTextMargin + treeArrowWidth + indent + cellTextMargin;
+                } else {
+                    textWidth += cellTextMargin * 2;
+                }
+                textWidth = Math.ceil(textWidth);
+                if (textWidth > desired[c]) desired[c] = textWidth;
+            }
+        }
+        var total = 0;
+        for (var t = 0; t < count; ++t) total += desired[t];
+        if (total <= available) {
+            desired[0] += available - total;
+            total = available;
+        }
+        widths = desired;
+        contentWidth = Math.max(available, total);
+        if (horizontalFlick) {
+            var maximum = Math.max(0, contentWidth - horizontalFlick.width);
+            if (horizontalFlick.contentX > maximum) horizontalFlick.contentX = maximum;
+        }
+    }
+    function fitColumns() {
+        if (treeMode) {
+            fitTreeColumns();
+            return;
+        }
+        if (!columnKeys || columnKeys.length === 0 || viewportWidth <= 0) {
+            widths = [];
+            contentWidth = Math.max(0, viewportWidth);
+            return;
+        }
+        var count = columnKeys.length;
+        var available = Math.floor(viewportWidth);
         var minimum = columnMinimumWidth();
         var desired = [];
         var total = 0;
@@ -117,14 +182,23 @@ Item {
             target[0] += available - allocated;
         }
         widths = target;
+        contentWidth = available;
+        if (horizontalFlick) horizontalFlick.contentX = 0;
     }
     function scheduleFit() {
         fitTimer.restart();
     }
+    function panHorizontal(delta) {
+        if (!treeMode || !horizontalFlick || horizontalFlick.contentWidth <= horizontalFlick.width) return false;
+        var maximum = Math.max(0, horizontalFlick.contentWidth - horizontalFlick.width);
+        horizontalFlick.contentX = Math.max(0, Math.min(maximum, horizontalFlick.contentX - delta));
+        return true;
+    }
     function applyColumnResize(index, desiredWidth) {
+        if (treeMode) return;
         if (index < 0 || index >= columnKeys.length || widths.length !== columnKeys.length) return;
         var count = columnKeys.length;
-        var available = Math.floor(width);
+        var available = Math.floor(viewportWidth);
         var minimum = columnMinimumWidth();
         var values = widths.slice();
         var oldWidth = values[index];
@@ -348,8 +422,13 @@ Item {
     onSavedWidthsChanged: scheduleFit()
     onTableScaleChanged: { scheduleFit(); schedulePreviews(); }
     onRowsChanged: { scheduleFit(); schedulePreviews(); }
+    onTreeModeChanged: { scheduleFit(); schedulePreviews(); }
     Component.onCompleted: scheduleFit()
 
+    TextMetrics {
+        id: measureMetrics
+        font.pointSize: table.cellFontPointSize
+    }
     Timer { id: fitTimer; interval: 0; onTriggered: table.fitColumns() }
     Timer { id: previewTimer; interval: 0; onTriggered: table.requestVisiblePreviews() }
 
@@ -360,10 +439,28 @@ Item {
         border.width: 1
     }
 
+    Flickable {
+        id: horizontalFlick
+        x: 1; y: 1
+        width: table.viewportWidth
+        height: parent.height - 2
+        contentWidth: contentPane.width
+        contentHeight: contentPane.height
+        clip: true
+        interactive: table.treeMode && contentPane.width > width
+        flickableDirection: Flickable.HorizontalFlick
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }
+
+        Item {
+            id: contentPane
+            width: table.treeMode ? Math.max(table.viewportWidth, table.contentWidth) : table.viewportWidth
+            height: horizontalFlick.height
+
     Item {
         id: header
-        x: 1; y: 1
-        width: parent.width - 2
+        x: 0; y: 0
+        width: contentPane.width
         height: table.headerHeight
         z: 2
 
@@ -420,6 +517,7 @@ Item {
                     }
                     Rectangle {
                         id: handle
+                        visible: !table.treeMode
                         width: Math.max(4, Math.round(7 * table.scaleFactor))
                         height: parent.height
                         anchors.right: parent.right
@@ -428,6 +526,7 @@ Item {
                         MouseArea {
                             id: handleArea
                             anchors.fill: parent
+                            enabled: !table.treeMode
                             hoverEnabled: true
                             cursorShape: Qt.SplitHCursor
                             property real startX: 0
@@ -465,13 +564,10 @@ Item {
 
     ListView {
         id: list
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: header.bottom
-        anchors.bottom: parent.bottom
-        anchors.leftMargin: 1
-        anchors.rightMargin: 1
-        anchors.bottomMargin: 1
+        x: 0
+        y: header.height
+        width: contentPane.width
+        height: contentPane.height - header.height
         clip: true
         focus: true
         model: table.rows
@@ -493,7 +589,7 @@ Item {
             id: rowItem
             required property int index
             required property var modelData
-            width: list.width
+            width: contentPane.width
             height: table.rowHeight
             color: {
                 if (table.selectedPaths.indexOf(modelData.fullPath) >= 0) return table.highlightColor;
@@ -509,14 +605,27 @@ Item {
                         required property int index
                         required property string modelData
                         property int columnIndex: index
+                        property real treeIndent: table.treeMode ? (rowItem.modelData.depth || 0) * table.treeIndentWidth : 0
+                        property real treeOffset: treeIndent + (table.treeMode ? table.treeArrowWidth : 0)
                         width: columnIndex < table.widths.length ? table.widths[columnIndex] : 0
                         height: rowItem.height
                         clip: true
 
+                        Text {
+                            visible: cell.modelData === "name" && table.treeMode && rowItem.modelData.isDir && rowItem.modelData.hasChildren
+                            x: table.iconMargin + cell.treeIndent
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: table.treeArrowWidth
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                            text: rowItem.modelData.treeExpanded ? "▾" : "▸"
+                            color: table.selectedPaths.indexOf(rowItem.modelData.fullPath) >= 0 ? table.highlightTextColor : table.textColor
+                            font.pointSize: Math.max(8, table.cellFontPointSize)
+                        }
                         Item {
                             id: rowIconContainer
                             visible: cell.modelData === "name"
-                            x: table.iconMargin
+                            x: table.iconMargin + cell.treeOffset
                             anchors.verticalCenter: parent.verticalCenter
                             width: table.iconSize
                             height: table.iconSize
@@ -548,7 +657,7 @@ Item {
                         }
                         Text {
                             anchors.fill: parent
-                            anchors.leftMargin: cell.modelData === "name" ? table.nameTextMargin : table.cellTextMargin
+                            anchors.leftMargin: cell.modelData === "name" ? table.nameTextMargin + cell.treeOffset : table.cellTextMargin
                             anchors.rightMargin: table.cellTextMargin
                             verticalAlignment: Text.AlignVCenter
                             horizontalAlignment: table.columnRightAligned(cell.modelData) ? Text.AlignRight : Text.AlignLeft
@@ -568,15 +677,28 @@ Item {
                 property bool dragSelecting: false
                 property bool dragOutStarted: false
                 property bool suppressClick: false
+                property bool arrowPressed: false
                 property int dragStartIndex: -1
                 property real dragStartX: 0
                 property real dragStartY: 0
                 property var dragBaseSelection: []
+                function treeArrowHit(x) {
+                    if (!table.treeMode || !rowItem.modelData.isDir || !rowItem.modelData.hasChildren) return false;
+                    var indent = (rowItem.modelData.depth || 0) * table.treeIndentWidth;
+                    var left = table.iconMargin + indent;
+                    return x >= left && x <= left + table.treeArrowWidth;
+                }
                 onPressed: function(mouse) {
                     dragSelecting = false;
                     dragOutStarted = false;
                     suppressClick = false;
+                    arrowPressed = false;
                     if (mouse.button !== Qt.LeftButton) {
+                        dragStartIndex = -1;
+                        return;
+                    }
+                    if (treeArrowHit(mouse.x)) {
+                        arrowPressed = true;
                         dragStartIndex = -1;
                         return;
                     }
@@ -611,9 +733,16 @@ Item {
                 onCanceled: {
                     dragSelecting = false;
                     dragOutStarted = false;
+                    arrowPressed = false;
                     dragStartIndex = -1;
                 }
                 onClicked: function(mouse) {
+                    if (mouse.button === Qt.LeftButton && arrowPressed) {
+                        arrowPressed = false;
+                        list.forceActiveFocus();
+                        table.treeExpandRequested(rowItem.modelData.fullPath);
+                        return;
+                    }
                     if (mouse.button === Qt.LeftButton && suppressClick) {
                         suppressClick = false;
                         return;
@@ -623,6 +752,10 @@ Item {
                 }
                 onDoubleClicked: function(mouse) {
                     if (mouse.button === Qt.LeftButton) {
+                        if (arrowPressed) {
+                            arrowPressed = false;
+                            return;
+                        }
                         list.forceActiveFocus();
                         table.handleRowClick(rowItem.index, mouse);
                         table.activateRequested();
@@ -633,10 +766,10 @@ Item {
     }
 
     Rectangle {
-        anchors.top: header.bottom
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
+        x: 0
+        y: header.height
+        width: contentPane.width
+        height: contentPane.height - header.height
         visible: table.rows.length === 0
         color: table.baseColor
         Text {
@@ -644,6 +777,8 @@ Item {
             text: I18n.t("main.this_folder_is_empty")
             color: palette.placeholderText
             font.pointSize: Math.max(7, 10 * table.scaleFactor)
+        }
+    }
         }
     }
 }
