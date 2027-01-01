@@ -22,8 +22,8 @@ Dialog {
     function openMessage(titleText, text, acceptLabel, rejectLabel, isDestructive, canReject) {
         title = titleText;
         message = text;
-        acceptText = acceptLabel || I18n.t("main.ok");
-        rejectText = rejectLabel || I18n.t("main.cancel");
+        acceptText = acceptLabel || I18n.m("main.ok", "O");
+        rejectText = rejectLabel || I18n.m("main.cancel", "C");
         destructive = !!isDestructive;
         showReject = canReject !== false;
         open();

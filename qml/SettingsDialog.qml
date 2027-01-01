@@ -245,6 +245,7 @@ Dialog {
                                     }
                                     ToolButton {
                                         id: infoButton
+                                        icon.name: I18n.themeIcon("dialog-information")
                                         icon.source: "qrc:/icons/info.svg"
                                         icon.width: 18
                                         icon.height: 18
@@ -346,9 +347,9 @@ Dialog {
         RowLayout {
             Layout.fillWidth: true
             Item { Layout.fillWidth: true }
-            Button { text: I18n.t("main.cancel"); onClicked: dialog.close() }
+            Button { text: I18n.m("main.cancel", "C"); onClicked: dialog.close() }
             Button {
-                text: I18n.t("main.ok")
+                text: I18n.m("main.ok", "O")
                 highlighted: true
                 onClicked: {
                     var code = languageBox.currentIndex >= 0 ? languageBox.model[languageBox.currentIndex].value : "";

@@ -75,7 +75,11 @@ Dialog {
                 wrapMode: Text.Wrap
                 text: I18n.t("bench.note")
             }
-            Button { text: I18n.t("bench.run"); highlighted: true; onClicked: dialog.start() }
+            Button {
+                text: I18n.m("bench.run", "R")
+                highlighted: true
+                onClicked: dialog.start()
+            }
         }
         ScrollView {
             id: scroll

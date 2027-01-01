@@ -140,7 +140,7 @@ Dialog {
             Layout.fillWidth: true
             Item { Layout.fillWidth: true }
             Button {
-                text: I18n.t("main.cancel")
+                text: I18n.m("main.cancel", "C")
                 enabled: !dialog.cancelRequested
                 onClicked: {
                     dialog.cancelRequested = true;

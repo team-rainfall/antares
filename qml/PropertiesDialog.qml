@@ -12,6 +12,7 @@ Dialog {
     property var folderScan: null
     readonly property string processing: I18n.t("main.processing")
     property string iconSource: "qrc:/icons/app.svg"
+    property string iconName: "application-x-archive"
     readonly property color iconColor: palette.buttonText
 
     modal: true
@@ -96,6 +97,7 @@ Dialog {
         archivePath = path;
         title = I18n.fmt("main.properties_of_arg1_rainfall_antares", [App.file_name(path)]);
         iconSource = "qrc:/icons/app.svg";
+        iconName = "application-x-archive";
         rows = archiveRows(null, path);
         progress.value = 0;
         progress.indeterminate = true;
@@ -107,9 +109,10 @@ Dialog {
         loadingArchive = false;
         rows = archiveRows(props, archivePath);
     }
-    function openItem(item, icon, entries) {
+    function openItem(item, icon, entries, iconThemeName) {
         title = I18n.fmt("main.properties_of_arg1_rainfall_antares", [item.name || ""]);
         iconSource = icon || (item.isDirectory ? "qrc:/icons/folder.svg" : "qrc:/icons/file.svg");
+        iconName = iconThemeName || (item.isDirectory ? "folder" : "text-x-generic");
         rows = itemRows(item);
         if (item.isDirectory) {
             folderScan = { item: item, prefix: item.fullPath + "/", entries: entries,
@@ -203,10 +206,11 @@ Dialog {
                     }
                 }
             }
-            Image {
+            AppIcon {
                 Layout.preferredWidth: 56
                 Layout.preferredHeight: 56
                 Layout.alignment: Qt.AlignTop
+                themeIcon: dialog.iconName
                 source: dialog.iconSource
                 sourceSize.width: 56
                 sourceSize.height: 56
@@ -222,7 +226,7 @@ Dialog {
             }
             Item { visible: !dialog.loadingArchive; Layout.fillWidth: true }
             Button {
-                text: dialog.loadingArchive ? I18n.t("main.cancel") : I18n.t("main.ok")
+                text: dialog.loadingArchive ? I18n.m("main.cancel", "C") : I18n.m("main.ok", "O")
                 highlighted: true
                 onClicked: dialog.close()
             }

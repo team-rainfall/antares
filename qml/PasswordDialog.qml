@@ -40,22 +40,22 @@ Dialog {
         }
         CheckBox {
             id: showPasswordBox
-            text: I18n.t("password.show_password")
+            text: I18n.m("password.show_password", "S")
         }
         CheckBox {
             id: savePasswordBox
-            text: I18n.t("password.save_for_archive")
+            text: I18n.m("password.save_for_archive", "A")
         }
         RowLayout {
             Layout.fillWidth: true
             Item { Layout.fillWidth: true }
             Button {
-                text: I18n.t("main.cancel")
+                text: I18n.m("main.cancel", "C")
                 onClicked: dialog.close()
             }
             Button {
                 id: acceptButton
-                text: I18n.t("main.ok")
+                text: I18n.m("main.ok", "O")
                 highlighted: true
                 enabled: passwordField.text.length > 0
                 onClicked: {

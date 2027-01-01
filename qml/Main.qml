@@ -576,6 +576,17 @@ ApplicationWindow {
         if (shellUrl) return shellUrl;
         return "qrc:/icons/file.svg";
     }
+    function themeIconForRow(row, previewsMap, thumbnailsMap) {
+        if (!row) return "";
+        if (row.isDir) return "folder";
+        var images = previewsMap !== undefined ? previewsMap : root.previews;
+        var videos = thumbnailsMap !== undefined ? thumbnailsMap : root.videoThumbnails;
+        if (row.isVideo && videos[row.fullPath]) return "";
+        if (images[row.fullPath]) return "";
+        var shellUrl = root.shellIcons[root.fileIconKey(row.name || row.fullPath)];
+        if (shellUrl) return "";
+        return "text-x-generic";
+    }
     function buildCrumbs(path) {
         var crumbs = [{ name: t("main.archive_root"), path: "", current: false }];
         var parts = String(path || "").split("/").filter(function(part) { return part.length > 0; });
@@ -771,7 +782,7 @@ ApplicationWindow {
     }
     function showErrorResponse(response, title) {
         var message = response && response.error ? response.error : "";
-        errorDialog.openMessage(title || "", message, t("main.ok"), "", false, false);
+        errorDialog.openMessage(title || "", message, I18n.m("main.ok", "O"), "", false, false);
     }
     function handleJobFinished(kind, responseJson) {
         var response = {};
@@ -991,7 +1002,7 @@ ApplicationWindow {
         if (items.length === 0 || App.busy || !App.writable) return;
         deleteDialog.openMessage(t("main.delete_from_archive"),
             fmt("main.permanently_delete_the_arg1_selected_items_from", [items.length]),
-            t("main.delete"), t("main.cancel"), true, true);
+            I18n.m("main.delete", "D"), I18n.m("main.cancel", "C"), true, true);
     }
     function confirmDelete() {
         var items = selectedItems();
@@ -1037,7 +1048,8 @@ ApplicationWindow {
         var items = selectedItems();
         if (items.length !== 1 || App.busy) return;
         var row = firstSelectedRow();
-        propertiesDialog.openItem(items[0], row ? iconForRow(row) : "qrc:/icons/file.svg", root.entries);
+        propertiesDialog.openItem(items[0], row ? iconForRow(row) : "qrc:/icons/file.svg", root.entries,
+            row ? themeIconForRow(row) : "text-x-generic");
     }
 
     // Add files with conflict plan
@@ -1046,7 +1058,7 @@ ApplicationWindow {
         pendingAddPaths = paths.slice();
         addConfirmDialog.openMessage(t("main.add_to_archive"),
             fmt("main.add_arg1_items_to_the_current_archive_folder", [paths.length]),
-            t("main.add"), t("main.cancel"), false, true);
+            I18n.m("main.add", "A"), I18n.m("main.cancel", "C"), false, true);
     }
     function startAddPlan(paths) {
         if (!paths || paths.length === 0) return;
@@ -1172,93 +1184,183 @@ ApplicationWindow {
     }
 
     // ------------------------------------------------------------------
-    // Menus
+    // Actions and menus
     // ------------------------------------------------------------------
+    Action {
+        id: openArchiveAction
+        text: I18n.m("main.open_archive_ellipsis", "O")
+        icon.name: I18n.themeIcon("document-open")
+        icon.source: "qrc:/icons/open.svg"
+        icon.color: palette.buttonText
+        shortcut: StandardKey.Open
+        enabled: !App.busy
+        onTriggered: openArchiveDialog.open()
+    }
+    Action {
+        id: newArchiveAction
+        text: I18n.m("main.new_archive", "N")
+        icon.name: I18n.themeIcon("document-new")
+        icon.source: "qrc:/icons/new.svg"
+        icon.color: palette.buttonText
+        shortcut: StandardKey.New
+        enabled: !App.busy
+        onTriggered: createWizard.openWizard()
+    }
+    Action {
+        id: extractAllAction
+        text: I18n.m("main.extract_ellipsis_2", "E")
+        icon.name: I18n.themeIcon("archive-extract")
+        icon.source: "qrc:/icons/extract.svg"
+        icon.color: palette.buttonText
+        enabled: App.archive !== "" && !App.busy
+        onTriggered: root.queryExtractAll()
+    }
+    Action {
+        id: testArchiveAction
+        text: I18n.m("main.test_archive", "T")
+        icon.name: I18n.themeIcon("dialog-ok-apply")
+        icon.source: "qrc:/icons/test.svg"
+        icon.color: palette.buttonText
+        enabled: App.archive !== "" && !App.busy
+        onTriggered: root.testArchive()
+    }
+    Action {
+        id: pasteAction
+        text: I18n.m("main.paste_files", "F")
+        icon.name: I18n.themeIcon("edit-paste")
+        icon.source: "qrc:/icons/paste.svg"
+        icon.color: palette.buttonText
+        shortcut: StandardKey.Paste
+        enabled: App.archive !== "" && App.writable && !App.busy
+        onTriggered: root.pasteFiles()
+    }
+    Action {
+        id: archivePropertiesAction
+        text: I18n.m("main.properties", "P")
+        icon.name: I18n.themeIcon("document-properties")
+        icon.source: "qrc:/icons/properties.svg"
+        icon.color: palette.buttonText
+        enabled: App.archive !== "" && !App.busy
+        onTriggered: root.showArchiveProperties()
+    }
+    Action {
+        id: quitAction
+        text: I18n.m("main.quit", "Q")
+        icon.name: I18n.themeIcon("application-exit")
+        icon.source: "qrc:/icons/quit.svg"
+        icon.color: palette.buttonText
+        shortcut: StandardKey.Quit
+        onTriggered: root.close()
+    }
+    Action {
+        id: benchmarkAction
+        text: I18n.m("bench.configure", "C")
+        icon.name: I18n.themeIcon("utilities-system-monitor")
+        icon.source: "qrc:/icons/test.svg"
+        icon.color: palette.buttonText
+        enabled: !App.busy
+        onTriggered: benchmarkDialog.open()
+    }
+    Action {
+        id: settingsAction
+        text: I18n.m("main.settings_ellipsis", "S")
+        icon.name: I18n.themeIcon("preferences-system")
+        icon.source: "qrc:/icons/settings.svg"
+        icon.color: palette.buttonText
+        enabled: !App.busy
+        onTriggered: root.openSettings()
+    }
+    Action {
+        id: aboutAction
+        text: I18n.m("main.about_rainfall_antares", "A")
+        icon.name: I18n.themeIcon("help-about")
+        icon.source: "qrc:/icons/app.svg"
+        icon.color: palette.buttonText
+        onTriggered: aboutDialog.open()
+    }
+    Action {
+        id: openSelectedAction
+        text: I18n.m("main.open", "O")
+        icon.name: I18n.themeIcon("document-open")
+        icon.source: "qrc:/icons/open.svg"
+        icon.color: palette.buttonText
+        enabled: root.selectedPaths.length === 1 && !App.busy
+        onTriggered: root.activateSelection()
+    }
+    Action {
+        id: copyFileAction
+        text: I18n.m("main.copy_file", "C")
+        icon.name: I18n.themeIcon("edit-copy")
+        icon.source: "qrc:/icons/copy.svg"
+        icon.color: palette.buttonText
+        shortcut: StandardKey.Copy
+        enabled: root.selectedPaths.length > 0 && !App.busy
+        onTriggered: root.copySelection()
+    }
+    Action {
+        id: extractSelectionAction
+        text: I18n.m("main.extract_ellipsis_2", "E")
+        icon.name: I18n.themeIcon("archive-extract")
+        icon.source: "qrc:/icons/extract.svg"
+        icon.color: palette.buttonText
+        enabled: root.selectedPaths.length > 0 && !App.busy
+        onTriggered: root.queryExtractSelection()
+    }
+    Action {
+        id: renameAction
+        text: I18n.m("main.rename_ellipsis", "R")
+        icon.name: I18n.themeIcon("edit-rename")
+        icon.source: "qrc:/icons/rename.svg"
+        icon.color: palette.buttonText
+        shortcut: "F2"
+        enabled: root.selectedPaths.length > 0 && App.writable && !App.busy
+        onTriggered: root.renameSelection()
+    }
+    Action {
+        id: deleteAction
+        text: I18n.m("main.remove_selected_items", "S")
+        icon.name: I18n.themeIcon("edit-delete")
+        icon.source: "qrc:/icons/delete.svg"
+        icon.color: palette.buttonText
+        shortcut: StandardKey.Delete
+        enabled: root.selectedPaths.length > 0 && App.writable && !App.busy
+        onTriggered: root.deleteSelection()
+    }
+    Action {
+        id: selectionPropertiesAction
+        text: I18n.m("main.properties", "P")
+        icon.name: I18n.themeIcon("document-properties")
+        icon.source: "qrc:/icons/properties.svg"
+        icon.color: palette.buttonText
+        enabled: root.selectedPaths.length === 1 && !App.busy
+        onTriggered: root.showSelectionProperties()
+    }
+
     menuBar: MenuBar {
         Menu {
-            title: I18n.t("main.file")
-            Action {
-                text: I18n.t("main.open_archive_ellipsis")
-                icon.source: "qrc:/icons/open.svg"
-                icon.color: palette.buttonText
-                shortcut: StandardKey.Open
-                enabled: !App.busy
-                onTriggered: openArchiveDialog.open()
-            }
-            Action {
-                text: I18n.t("main.new_archive")
-                icon.source: "qrc:/icons/new.svg"
-                icon.color: palette.buttonText
-                shortcut: StandardKey.New
-                enabled: !App.busy
-                onTriggered: createWizard.openWizard()
-            }
+            title: I18n.m("main.file", "F")
+            MenuItem { action: openArchiveAction }
+            MenuItem { action: newArchiveAction }
             MenuSeparator {}
-            Action {
-                text: I18n.t("main.extract_ellipsis_2")
-                icon.source: "qrc:/icons/extract.svg"
-                icon.color: palette.buttonText
-                enabled: App.archive !== "" && !App.busy
-                onTriggered: root.queryExtractAll()
-            }
-            Action {
-                text: I18n.t("main.test_archive")
-                icon.source: "qrc:/icons/test.svg"
-                icon.color: palette.buttonText
-                enabled: App.archive !== "" && !App.busy
-                onTriggered: root.testArchive()
-            }
-            Action {
-                text: I18n.t("main.paste_files")
-                icon.source: "qrc:/icons/paste.svg"
-                icon.color: palette.buttonText
-                shortcut: StandardKey.Paste
-                enabled: App.archive !== "" && App.writable && !App.busy
-                onTriggered: root.pasteFiles()
-            }
+            MenuItem { action: extractAllAction }
+            MenuItem { action: testArchiveAction }
+            MenuItem { action: pasteAction }
             MenuSeparator {}
-            Action {
-                text: I18n.t("main.properties")
-                icon.source: "qrc:/icons/properties.svg"
-                icon.color: palette.buttonText
-                enabled: App.archive !== "" && !App.busy
-                onTriggered: root.showArchiveProperties()
-            }
+            MenuItem { action: archivePropertiesAction }
             MenuSeparator {}
-            Action {
-                text: I18n.t("main.quit")
-                icon.source: "qrc:/icons/quit.svg"
-                icon.color: palette.buttonText
-                shortcut: StandardKey.Quit
-                onTriggered: root.close()
-            }
+            MenuItem { action: quitAction }
         }
         Menu {
-            title: I18n.t("bench.title")
-            Action {
-                text: I18n.t("bench.configure")
-                enabled: !App.busy
-                onTriggered: benchmarkDialog.open()
-            }
+            title: I18n.m("bench.title", "B")
+            MenuItem { action: benchmarkAction }
         }
         Menu {
-            title: I18n.t("main.preferences")
-            Action {
-                text: I18n.t("main.settings_ellipsis")
-                icon.source: "qrc:/icons/settings.svg"
-                icon.color: palette.buttonText
-                enabled: !App.busy
-                onTriggered: root.openSettings()
-            }
+            title: I18n.m("main.preferences", "P")
+            MenuItem { action: settingsAction }
         }
         Menu {
-            title: I18n.t("main.help")
-            Action {
-                text: I18n.t("main.about_rainfall_antares")
-                icon.source: "qrc:/icons/app.svg"
-                icon.color: palette.buttonText
-                onTriggered: aboutDialog.open()
-            }
+            title: I18n.m("main.help", "H")
+            MenuItem { action: aboutAction }
         }
     }
 
@@ -1276,7 +1378,8 @@ ApplicationWindow {
                 anchors.fill: parent
                 spacing: 2
                 ToolButton {
-                    text: I18n.t("main.extract_ellipsis_2")
+                    text: I18n.m("main.extract_ellipsis_2", "E")
+                    icon.name: I18n.themeIcon("archive-extract")
                     icon.source: "qrc:/icons/extract.svg"
                     icon.color: palette.buttonText
                     display: AbstractButton.TextBesideIcon
@@ -1284,7 +1387,8 @@ ApplicationWindow {
                     onClicked: root.queryExtractAll()
                 }
                 ToolButton {
-                    text: I18n.t("main.test_archive")
+                    text: I18n.m("main.test_archive", "T")
+                    icon.name: I18n.themeIcon("dialog-ok-apply")
                     icon.source: "qrc:/icons/test.svg"
                     icon.color: palette.buttonText
                     display: AbstractButton.TextBesideIcon
@@ -1292,7 +1396,8 @@ ApplicationWindow {
                     onClicked: root.testArchive()
                 }
                 ToolButton {
-                    text: I18n.t("wizard.add_files_ellipsis")
+                    text: I18n.m("wizard.add_files_ellipsis", "A")
+                    icon.name: I18n.themeIcon("archive-insert")
                     icon.source: "qrc:/icons/add.svg"
                     icon.color: palette.buttonText
                     display: AbstractButton.TextBesideIcon
@@ -1300,7 +1405,8 @@ ApplicationWindow {
                     onClicked: addFilesDialog.open()
                 }
                 ToolButton {
-                    text: I18n.t("main.preview")
+                    text: I18n.m("main.preview", "V")
+                    icon.name: I18n.themeIcon("dialog-information")
                     icon.source: "qrc:/icons/info.svg"
                     icon.color: palette.buttonText
                     display: AbstractButton.TextBesideIcon
@@ -1309,7 +1415,8 @@ ApplicationWindow {
                     onClicked: root.toggleInformationPanel()
                 }
                 ToolButton {
-                    text: I18n.t("main.open_selected_item")
+                    text: I18n.m("main.open_selected_item", "O")
+                    icon.name: I18n.themeIcon("document-open")
                     icon.source: "qrc:/icons/open.svg"
                     icon.color: palette.buttonText
                     display: AbstractButton.TextBesideIcon
@@ -1317,7 +1424,8 @@ ApplicationWindow {
                     onClicked: root.openSelected()
                 }
                 ToolButton {
-                    text: I18n.t("main.remove_selected_items")
+                    text: I18n.m("main.remove_selected_items", "S")
+                    icon.name: I18n.themeIcon("edit-delete")
                     icon.source: "qrc:/icons/delete.svg"
                     icon.color: palette.buttonText
                     display: AbstractButton.TextBesideIcon
@@ -1356,7 +1464,8 @@ ApplicationWindow {
                     Button {
                         Layout.alignment: Qt.AlignHCenter
                         Layout.preferredWidth: 230
-                        text: I18n.t("main.open_archive_2")
+                        text: I18n.m("main.open_archive_2", "O")
+                        icon.name: I18n.themeIcon("document-open")
                         icon.source: "qrc:/icons/open.svg"
                         icon.color: palette.buttonText
                         highlighted: true
@@ -1366,7 +1475,8 @@ ApplicationWindow {
                     Button {
                         Layout.alignment: Qt.AlignHCenter
                         Layout.preferredWidth: 230
-                        text: I18n.t("main.new_archive")
+                        text: I18n.m("main.new_archive", "N")
+                        icon.name: I18n.themeIcon("document-new")
                         icon.source: "qrc:/icons/new.svg"
                         icon.color: palette.buttonText
                         enabled: !App.busy
@@ -1375,7 +1485,8 @@ ApplicationWindow {
                     Button {
                         Layout.alignment: Qt.AlignHCenter
                         Layout.preferredWidth: 230
-                        text: I18n.t("main.about")
+                        text: I18n.m("main.about", "A")
+                        icon.name: I18n.themeIcon("help-about")
                         icon.source: "qrc:/icons/info.svg"
                         icon.color: palette.buttonText
                         onClicked: aboutDialog.open()
@@ -1398,6 +1509,7 @@ ApplicationWindow {
                     spacing: 4
 
                     ToolButton {
+                        icon.name: I18n.themeIcon("go-previous")
                         icon.source: "qrc:/icons/back.svg"
                         icon.color: palette.buttonText
                         ToolTip.visible: hovered
@@ -1527,8 +1639,10 @@ ApplicationWindow {
                                 Layout.alignment: Qt.AlignHCenter
                                 Layout.preferredWidth: 64
                                 Layout.preferredHeight: 64
-                                Image {
+                                AppIcon {
                                     anchors.fill: parent
+                                    themeIcon: root.currentSelectedRow
+                                        ? root.themeIconForRow(root.currentSelectedRow, root.previews, root.videoThumbnails) : ""
                                     source: {
                                         if (root.currentSelectedRow) return root.iconForRow(root.currentSelectedRow, root.previews, root.videoThumbnails);
                                         return "qrc:/icons/app.svg";
@@ -1537,12 +1651,13 @@ ApplicationWindow {
                                     sourceSize.height: 64
                                     fillMode: Image.PreserveAspectFit
                                 }
-                                Image {
+                                AppIcon {
                                     visible: !!root.currentSelectedRow && root.currentSelectedRow.isVideo === true
                                     anchors.right: parent.right
                                     anchors.bottom: parent.bottom
                                     width: 26
                                     height: 26
+                                    themeIcon: "video-x-generic"
                                     source: "qrc:/icons/video.svg"
                                     sourceSize.width: 48
                                     sourceSize.height: 48
@@ -1582,49 +1697,17 @@ ApplicationWindow {
     // ------------------------------------------------------------------
     Menu {
         id: rowMenu
-        MenuItem {
-            text: I18n.t("main.open")
-            enabled: root.selectedPaths.length === 1 && !App.busy
-            onTriggered: root.activateSelection()
-        }
-        MenuItem {
-            text: I18n.t("main.copy_file")
-            enabled: root.selectedPaths.length > 0 && !App.busy
-            onTriggered: root.copySelection()
-        }
-        MenuItem {
-            text: I18n.t("main.extract_ellipsis_2")
-            enabled: root.selectedPaths.length > 0 && !App.busy
-            onTriggered: root.queryExtractSelection()
-        }
-        MenuItem {
-            text: I18n.t("main.test_archive")
-            enabled: App.archive !== "" && !App.busy
-            onTriggered: root.testArchive()
-        }
+        MenuItem { action: openSelectedAction }
+        MenuItem { action: copyFileAction }
+        MenuItem { action: extractSelectionAction }
+        MenuItem { action: testArchiveAction }
         MenuSeparator {}
-        MenuItem {
-            text: I18n.t("main.rename_ellipsis")
-            enabled: root.selectedPaths.length > 0 && App.writable && !App.busy
-            onTriggered: root.renameSelection()
-        }
-        MenuItem {
-            text: I18n.t("main.remove_selected_items")
-            enabled: root.selectedPaths.length > 0 && App.writable && !App.busy
-            onTriggered: root.deleteSelection()
-        }
+        MenuItem { action: renameAction }
+        MenuItem { action: deleteAction }
         MenuSeparator {}
-        MenuItem {
-            text: I18n.t("main.properties")
-            enabled: root.selectedPaths.length === 1 && !App.busy
-            onTriggered: root.showSelectionProperties()
-        }
+        MenuItem { action: selectionPropertiesAction }
         MenuSeparator {}
-        MenuItem {
-            text: I18n.t("main.paste_files")
-            enabled: App.writable && !App.busy
-            onTriggered: root.pasteFiles()
-        }
+        MenuItem { action: pasteAction }
     }
 
     // ------------------------------------------------------------------
@@ -1773,10 +1856,6 @@ ApplicationWindow {
     // Keyboard shortcuts and file drop target
     // ------------------------------------------------------------------
     Shortcut { sequences: [StandardKey.Find]; enabled: App.archive !== ""; onActivated: { searchField.forceActiveFocus(); searchField.selectAll(); } }
-    Shortcut { sequences: [StandardKey.Copy]; enabled: root.selectedPaths.length > 0 && !App.busy; onActivated: root.copySelection() }
-    Shortcut { sequences: [StandardKey.Paste]; enabled: App.archive !== "" && App.writable && !App.busy; onActivated: root.pasteFiles() }
-    Shortcut { sequences: [StandardKey.Delete]; enabled: root.selectedPaths.length > 0 && App.writable && !App.busy; onActivated: root.deleteSelection() }
-    Shortcut { sequence: "F2"; enabled: root.selectedPaths.length > 0 && App.writable && !App.busy; onActivated: root.renameSelection() }
     Shortcut { sequences: [StandardKey.Refresh]; enabled: false; onActivated: {} }
     Shortcut { sequence: "Backspace"; enabled: App.archive !== "" && root.currentPath.length > 0 && !App.busy; onActivated: root.parentPath() }
 

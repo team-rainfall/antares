@@ -50,28 +50,32 @@ Dialog {
             Layout.fillWidth: true
             spacing: 4
             ToolButton {
-                text: I18n.t("viewer.zoom_out")
+                text: I18n.m("viewer.zoom_out", "O")
+                icon.name: I18n.themeIcon("zoom-out")
                 icon.source: "qrc:/icons/zoom-out.svg"
                 icon.color: palette.buttonText
                 display: AbstractButton.TextBesideIcon
                 onClicked: viewer.zoomBy(0.8)
             }
             ToolButton {
-                text: I18n.t("viewer.zoom_in")
+                text: I18n.m("viewer.zoom_in", "I")
+                icon.name: I18n.themeIcon("zoom-in")
                 icon.source: "qrc:/icons/zoom-in.svg"
                 icon.color: palette.buttonText
                 display: AbstractButton.TextBesideIcon
                 onClicked: viewer.zoomBy(1.25)
             }
             ToolButton {
-                text: I18n.t("viewer.fit_to_window")
+                text: I18n.m("viewer.fit_to_window", "F")
+                icon.name: I18n.themeIcon("zoom-fit-best")
                 icon.source: "qrc:/icons/fit.svg"
                 icon.color: palette.buttonText
                 display: AbstractButton.TextBesideIcon
                 onClicked: viewer.fitImage()
             }
             ToolButton {
-                text: I18n.t("viewer.actual_size")
+                text: I18n.m("viewer.actual_size", "A")
+                icon.name: I18n.themeIcon("zoom-original")
                 icon.source: "qrc:/icons/actual.svg"
                 icon.color: palette.buttonText
                 display: AbstractButton.TextBesideIcon

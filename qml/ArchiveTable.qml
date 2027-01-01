@@ -663,9 +663,16 @@ Item {
                             width: table.iconSize
                             height: table.iconSize
 
-                            Image {
+                            AppIcon {
                                 id: rowIcon
                                 anchors.fill: parent
+                                themeIcon: {
+                                    if (rowItem.modelData.isDir) return "folder";
+                                    var previewMap = rowItem.modelData.isVideo ? table.videoThumbnails : table.previews;
+                                    if (previewMap[rowItem.modelData.fullPath]) return "";
+                                    if (table.shellIcons[table.fileIconKey(rowItem.modelData.name)]) return "";
+                                    return "text-x-generic";
+                                }
                                 source: {
                                     if (rowItem.modelData.isDir) return "qrc:/icons/folder.svg";
                                     var previewMap = rowItem.modelData.isVideo ? table.videoThumbnails : table.previews;
@@ -679,12 +686,13 @@ Item {
                                 asynchronous: true
                                 sourceSize.width: table.iconSize * 2; sourceSize.height: table.iconSize * 2
                             }
-                            Image {
+                            AppIcon {
                                 visible: rowItem.modelData.isVideo === true
                                 anchors.right: parent.right
                                 anchors.bottom: parent.bottom
                                 width: Math.max(10, Math.round(table.iconSize * 0.58))
                                 height: width
+                                themeIcon: "video-x-generic"
                                 source: "qrc:/icons/video.svg"
                                 sourceSize.width: width * 2
                                 sourceSize.height: width * 2

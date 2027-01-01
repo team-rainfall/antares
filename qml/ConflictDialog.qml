@@ -108,14 +108,14 @@ Dialog {
         CheckBox {
             id: repeatBox
             visible: dialog.canRepeat
-            text: I18n.t("main.apply_to_remaining_conflicts")
+            text: I18n.m("main.apply_to_remaining_conflicts", "A")
         }
         RowLayout {
             Layout.fillWidth: true
             Item { Layout.fillWidth: true }
-            Button { text: I18n.t("main.cancel"); onClicked: dialog.finish("") }
-            Button { text: I18n.t("main.skip"); onClicked: dialog.finish("skip") }
-            Button { text: I18n.t("main.replace"); highlighted: true; onClicked: dialog.finish("replace") }
+            Button { text: I18n.m("main.cancel", "C"); onClicked: dialog.finish("") }
+            Button { text: I18n.m("main.skip", "S"); onClicked: dialog.finish("skip") }
+            Button { text: I18n.m("main.replace", "R"); highlighted: true; onClicked: dialog.finish("replace") }
         }
     }
 }

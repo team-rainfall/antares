@@ -37,10 +37,10 @@ Dialog {
         RowLayout {
             Layout.fillWidth: true
             Item { Layout.fillWidth: true }
-            Button { text: I18n.t("main.cancel"); onClicked: dialog.close() }
+            Button { text: I18n.m("main.cancel", "C"); onClicked: dialog.close() }
             Button {
                 id: acceptButton
-                text: I18n.t("main.ok")
+                text: I18n.m("main.ok", "O")
                 highlighted: true
                 enabled: nameField.text.length > 0
                 onClicked: {

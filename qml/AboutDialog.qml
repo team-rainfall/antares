@@ -237,7 +237,7 @@ Dialog {
             Layout.fillWidth: true
             Item { Layout.fillWidth: true }
             Button {
-                text: I18n.t("main.ok")
+                text: I18n.m("main.ok", "O")
                 onClicked: dialog.close()
             }
         }

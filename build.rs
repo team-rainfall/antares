@@ -389,6 +389,7 @@ fn main() {
         "qml/AboutDialog.qml".to_string(),
         "qml/ArchiveTestDialog.qml".to_string(),
         "qml/SideTabBar.qml".to_string(),
+        "qml/AppIcon.qml".to_string(),
     ];
     let mut qml_module = QmlModule::new("io.github.rainfallworks.Antares")
         .qml_files(qml_files)

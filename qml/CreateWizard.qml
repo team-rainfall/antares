@@ -125,7 +125,7 @@ Dialog {
             overwriteDialog.openMessage(
                 I18n.t("wizard.replace_existing_file"),
                 I18n.fmt("wizard.arg1_already_exists_replace_it", [App.file_name(destination)]),
-                I18n.t("main.replace"), I18n.t("main.cancel"), false, true);
+                I18n.m("main.replace", "R"), I18n.m("main.cancel", "C"), false, true);
         } else {
             submit();
         }
@@ -257,7 +257,7 @@ Dialog {
                             onTextChanged: wizard.errorText = ""
                         }
                         Button {
-                            text: I18n.t("wizard.browse_ellipsis")
+                            text: I18n.m("wizard.browse_ellipsis", "B")
                             onClicked: {
                                 var current = pathField.text.trim();
                                 if (current.length > 0) saveDialog.currentFile = App.file_url(App.absolute_path(current));
@@ -298,10 +298,10 @@ Dialog {
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 6
-                    Button { text: I18n.t("wizard.add_files_ellipsis"); onClicked: fileDialog.open() }
-                    Button { text: I18n.t("wizard.add_folder_ellipsis"); onClicked: folderDialog.open() }
+                    Button { text: I18n.m("wizard.add_files_ellipsis", "A"); onClicked: fileDialog.open() }
+                    Button { text: I18n.m("wizard.add_folder_ellipsis", "F"); onClicked: folderDialog.open() }
                     Button {
-                        text: I18n.t("wizard.remove")
+                        text: I18n.m("wizard.remove", "R")
                         enabled: filesList.currentIndex >= 0 && filesList.currentIndex < wizard.sourceFiles.length
                         onClicked: {
                             var next = wizard.sourceFiles.slice();
@@ -359,17 +359,17 @@ Dialog {
             Layout.fillWidth: true
             Item { Layout.fillWidth: true }
             Button {
-                text: I18n.t("main.cancel")
+                text: I18n.m("main.cancel", "C")
                 onClicked: wizard.close()
             }
             Button {
                 visible: wizard.page === 1
-                text: I18n.t("wizard.back")
+                text: I18n.m("wizard.back", "B")
                 onClicked: { wizard.errorText = ""; wizard.page = 0; }
             }
             Button {
                 visible: wizard.page === 0
-                text: I18n.t("wizard.next")
+                text: I18n.m("wizard.next", "N")
                 highlighted: true
                 onClicked: {
                     if (wizard.validateFirstPage()) wizard.page = 1;
@@ -377,7 +377,7 @@ Dialog {
             }
             Button {
                 visible: wizard.page === 1
-                text: I18n.t("wizard.create")
+                text: I18n.m("wizard.create", "E")
                 highlighted: true
                 onClicked: wizard.finishWizard()
             }
