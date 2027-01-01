@@ -16,12 +16,13 @@ Dialog {
     property string viewMode: "normal"
     property bool showProgressDetails: true
     property bool foldersFirst: true
+    property bool mergeDirectoryChains: false
     property real tableScale: 1.0
     property var backendOrder: []
     property var disabledBackends: []
     property var savedPasswords: []
     signal clearSavedPasswords()
-    signal acceptedSettings(string language, bool showInfo, bool allowCrc, bool trailingSlash, real scale, var order, var disabled, bool previewLimit, int previewLimitMb, bool previewVideos, string viewMode, bool showProgressDetails, bool foldersFirst)
+    signal acceptedSettings(string language, bool showInfo, bool allowCrc, bool trailingSlash, real scale, var order, var disabled, bool previewLimit, int previewLimitMb, bool previewVideos, string viewMode, bool showProgressDetails, bool foldersFirst, bool mergeChains)
 
     modal: true
     title: I18n.t("main.settings")
@@ -29,7 +30,7 @@ Dialog {
     anchors.centerIn: Overlay.overlay
     width: Math.min(700, Overlay.overlay ? Overlay.overlay.width - 40 : 660)
 
-    function openSettings(languageCode, showInfo, allowCrc, trailingSlash, scaleValue, order, disabled, previewLimit, previewLimitMb, previewVideos, viewModeValue, progressDetailsValue, foldersFirstValue) {
+    function openSettings(languageCode, showInfo, allowCrc, trailingSlash, scaleValue, order, disabled, previewLimit, previewLimitMb, previewVideos, viewModeValue, progressDetailsValue, foldersFirstValue, mergeChainsValue) {
         languageBox.currentIndex = 0;
         for (var i = 0; i < languageBox.model.length; ++i) {
             if (languageBox.model[i].value === languageCode) { languageBox.currentIndex = i; break; }
@@ -37,11 +38,12 @@ Dialog {
         viewBox.currentIndex = viewModeValue === "tree" ? 1 : 0;
         progressDetailsBox.checked = progressDetailsValue !== false;
         foldersFirstBox.checked = foldersFirstValue !== false;
+        mergeChainsBox.checked = mergeChainsValue === true;
         showInfoBox.checked = showInfo;
         crcBox.checked = allowCrc;
         slashBox.checked = trailingSlash;
         scaleSlider.value = scaleValue > 0 ? scaleValue : 1.0;
-        backendOrder = Array.isArray(order) ? order.slice() : ["rust-zip", "rust-tar", "sevenz-turbo", "rar-rs", "pigzpp", "arcmax", "xp3", "appimage", "flatpak", "asar", "isomage", "libarchive", "sevenzip"];
+        backendOrder = Array.isArray(order) ? order.slice() : ["rust-zip", "rust-tar", "sevenz-turbo", "rar-rs", "pigzpp", "arcmax", "xp3", "appimage", "antares", "isomage", "libarchive", "sevenzip"];
         disabledBackends = Array.isArray(disabled) ? disabled.slice() : [];
         previewLimitBox.checked = previewLimit;
         previewLimitSpin.value = Math.max(1, Math.min(1024, Math.round(Number(previewLimitMb) || 32)));
@@ -51,7 +53,7 @@ Dialog {
     }
     readonly property var backendNames: ({
         "rust-zip": "zip-rs", "rust-tar": "flate2", "sevenz-turbo": "sevenz-turbo",
-        "rar-rs": "rar-rs", "pigzpp": "pigzpp", "arcmax": "arcmax", "xp3": "xp3-tool", "appimage": "AppImage", "flatpak": "Flatpak", "asar": "ASAR", "isomage": "isomage", "libarchive": "libarchive", "sevenzip": "7-Zip"
+        "rar-rs": "rar-rs", "pigzpp": "pigzpp", "arcmax": "arcmax", "xp3": "xp3-tool", "appimage": "AppImage", "antares": "Antares", "isomage": "isomage", "libarchive": "libarchive", "sevenzip": "7-Zip"
     })
     function backendDescription(id) {
         return I18n.t("backend." + id.replace(/-/g, "_") + "_description");
@@ -160,6 +162,10 @@ Dialog {
                 CheckBox {
                     id: foldersFirstBox
                     text: I18n.t("main.folders_first")
+                }
+                CheckBox {
+                    id: mergeChainsBox
+                    text: I18n.t("main.merge_directory_chains")
                 }
                 CheckBox {
                     id: progressDetailsBox
@@ -357,7 +363,7 @@ Dialog {
                     dialog.close();
                     dialog.acceptedSettings(code, showInfoBox.checked, crcBox.checked, slashBox.checked, scaleSlider.value, backendOrder, disabledBackends,
                         previewLimitBox.checked, previewLimitSpin.value, previewVideoBox.checked, mode,
-                        progressDetailsBox.checked, foldersFirstBox.checked);
+                        progressDetailsBox.checked, foldersFirstBox.checked, mergeChainsBox.checked);
                 }
             }
         }

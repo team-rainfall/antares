@@ -1,5 +1,4 @@
-//! ISO 9660 / UDF disc images, WIM image catalogs and Apple DMG images.
-use super::dmg;
+//! ISO 9660 / UDF disc images and WIM image catalogs.
 use super::*;
 use ::isomage::TreeNode;
 
@@ -247,16 +246,10 @@ impl Backend for Isomage {
         if lower.ends_with(".iso") || lower.ends_with(".udf") {
             return true;
         }
-        if dmg::is_dmg(path) {
-            return true;
-        }
         volume_signature(path)
     }
 
     fn list(&self, path: &str, _: &str, job: Option<&Job>) -> AResult<Listing> {
-        if dmg::is_dmg(path) {
-            return dmg::list(path, job);
-        }
         let (type_, tree) = open_tree(path, job)?;
         let mut listing = Listing {
             source: path.to_string(),
@@ -280,9 +273,6 @@ impl Backend for Isomage {
         _: &str,
         job: Option<&Job>,
     ) -> AResult<()> {
-        if listing.type_ == "dmg" {
-            return dmg::extract(listing, items, destination, job);
-        }
         let (_, tree) = open_tree(&listing.source, job)?;
         let mut selection = Selection::new(items);
         let single = items.len() == 1 && !item_is_dir(&items[0]);

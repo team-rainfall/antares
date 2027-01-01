@@ -480,6 +480,10 @@
             <translation>文件夹始终置于上方</translation>
         </message>
         <message>
+            <source>main.merge_directory_chains</source>
+            <translation>在树状视图中合并单子文件夹路径链</translation>
+        </message>
+        <message>
             <source>main.show_progress_details</source>
             <translation>显示解压进度详情（速度和预计时间）</translation>
         </message>
@@ -987,8 +991,12 @@
             <translation>使用内置读取器浏览和解压 Electron ASAR 归档，支持内置文件、unpacked 文件和符号链接。</translation>
         </message>
         <message>
+            <source>backend.antares_description</source>
+            <translation>为支持特殊格式自行编写的后端。</translation>
+        </message>
+        <message>
             <source>backend.isomage_description</source>
-            <translation>使用内置纯 Rust 读取器浏览和解压 ISO 9660、UDF、WIM 和 Apple DMG（UDIF/HFS+）镜像。</translation>
+            <translation>使用内置纯 Rust 读取器浏览和解压 ISO 9660、UDF 和 WIM 镜像。</translation>
         </message>
         <message>
             <source>backend.libarchive_description</source>

@@ -480,6 +480,10 @@
             <translation>Always keep folders on top</translation>
         </message>
         <message>
+            <source>main.merge_directory_chains</source>
+            <translation>Merge single-child folder chains in tree view</translation>
+        </message>
+        <message>
             <source>main.show_progress_details</source>
             <translation>Show extraction progress details (speed and ETA)</translation>
         </message>
@@ -987,8 +991,12 @@
             <translation>Browse and extract Electron ASAR archives natively, including packed, unpacked and linked entries.</translation>
         </message>
         <message>
+            <source>backend.antares_description</source>
+            <translation>A self-implemented backend for special formats.</translation>
+        </message>
+        <message>
             <source>backend.isomage_description</source>
-            <translation>Browse and extract ISO 9660, UDF, WIM and Apple DMG (UDIF/HFS+) images using the built-in pure-Rust readers.</translation>
+            <translation>Browse and extract ISO 9660, UDF and WIM images using the built-in pure-Rust readers.</translation>
         </message>
         <message>
             <source>backend.libarchive_description</source>

@@ -9,10 +9,9 @@ use ostrya_gvariant::{from_bytes, Type, Value as GValue};
 use std::collections::HashMap;
 use std::io::Read;
 
-pub(super) struct Flatpak;
+pub struct Flatpak;
 
-const SUPERBLOCK_TYPE: &str =
-    "(a{sv}tayay(a{sv}aya(say)sstayay)aya(uayttay)a(yaytt))";
+const SUPERBLOCK_TYPE: &str = "(a{sv}tayay(a{sv}aya(say)sstayay)aya(uayttay)a(yaytt))";
 const PART_TYPE: &str = "(a(uuu)aa(ayay)ayay)";
 const TREE_TYPE: &str = "(a(say)a(sayay))";
 const DIRMETA_TYPE: &str = "(uuua(ayay))";
@@ -90,7 +89,9 @@ fn take_bytes(value: &mut GValue) -> AResult<Vec<u8>> {
 
 fn parse_dir_meta(bytes: &[u8]) -> AResult<DirMeta> {
     let ty = Type::parse(DIRMETA_TYPE).map_err(|_| open_error())?;
-    let value = from_bytes(&ty, bytes).map_err(|_| open_error())?.byteswapped();
+    let value = from_bytes(&ty, bytes)
+        .map_err(|_| open_error())?
+        .byteswapped();
     let fields = value.as_tuple().ok_or_else(open_error)?;
     if fields.len() != 4 {
         return bad();
@@ -126,7 +127,7 @@ fn inline_part(metadata: &GValue, index: usize) -> AResult<(u8, &[u8])> {
     bad()
 }
 
-fn decompress_part(compression: u8, data: &[u8], job: Option<&Job>) -> AResult<Vec<u8>> {
+fn decompress_part(compression: u8, data: &[u8], job: Option<&dyn Job>) -> AResult<Vec<u8>> {
     match compression {
         0 => Ok(data.to_vec()),
         b'x' => {
@@ -134,7 +135,7 @@ fn decompress_part(compression: u8, data: &[u8], job: Option<&Job>) -> AResult<V
             let mut output = Vec::new();
             let mut buffer = [0u8; 64 * 1024];
             loop {
-                if job.is_some_and(Job::is_cancelled) {
+                if job.is_some_and(|job| job.is_cancelled()) {
                     return cancelled();
                 }
                 let count = decoder.read(&mut buffer).map_err(|_| open_error())?;
@@ -199,7 +200,7 @@ fn execute_part(
     xattr_count: usize,
     payload: &[u8],
     ops: &[u8],
-    job: Option<&Job>,
+    job: Option<&dyn Job>,
 ) -> AResult<()> {
     if objects.len() % 33 != 0 {
         return bad();
@@ -208,7 +209,7 @@ fn execute_part(
     let mut output_index = 0usize;
     let mut reader = OpReader::new(ops);
     while !reader.is_empty() {
-        if job.is_some_and(Job::is_cancelled) {
+        if job.is_some_and(|job| job.is_cancelled()) {
             return cancelled();
         }
         let opcode = reader.byte()?;
@@ -246,10 +247,7 @@ fn execute_part(
                 let data = payload_slice(payload, content_offset, content_size)?;
                 let file_type = mode.mode & 0o170000;
                 let (symlink, content) = if file_type == 0o120000 {
-                    (
-                        Some(String::from_utf8_lossy(data).into_owned()),
-                        None,
-                    )
+                    (Some(String::from_utf8_lossy(data).into_owned()), None)
                 } else if file_type == 0o100000 {
                     (
                         None,
@@ -284,7 +282,7 @@ fn execute_part(
 }
 
 impl FlatpakArchive {
-    fn load(path: &str, job: Option<&Job>) -> AResult<Self> {
+    fn load(path: &str, job: Option<&dyn Job>) -> AResult<Self> {
         let bytes = fs::read(path).map_err(archive_io_error)?;
         let super_type = Type::parse(SUPERBLOCK_TYPE).map_err(|_| open_error())?;
         let superblock = from_bytes(&super_type, &bytes).map_err(|_| open_error())?;
@@ -341,11 +339,7 @@ impl FlatpakArchive {
                 let jobs_slice = &part_jobs[start..start + output_chunk.len()];
                 scope.spawn(move || {
                     for (part_job, output) in jobs_slice.iter().zip(output_chunk.iter_mut()) {
-                        *output = Some(decompress_part(
-                            part_job.compression,
-                            part_job.inline,
-                            job,
-                        ));
+                        *output = Some(decompress_part(part_job.compression, part_job.inline, job));
                     }
                 });
             }
@@ -358,7 +352,7 @@ impl FlatpakArchive {
             root_tree,
         };
         for (part_job, raw) in part_jobs.iter().zip(raw_parts) {
-            if job.is_some_and(Job::is_cancelled) {
+            if job.is_some_and(|job| job.is_cancelled()) {
                 return cancelled();
             }
             let raw = raw.ok_or_else(open_error)??;
@@ -368,10 +362,7 @@ impl FlatpakArchive {
                 GValue::Tuple(fields) if fields.len() == 4 => fields,
                 _ => return bad(),
             };
-            let modes_values = part_fields[0]
-                .as_array()
-                .ok_or_else(open_error)?
-                .to_vec();
+            let modes_values = part_fields[0].as_array().ok_or_else(open_error)?.to_vec();
             let mut modes = Vec::with_capacity(modes_values.len());
             for value in modes_values {
                 let components = value.as_tuple().ok_or_else(open_error)?;
@@ -379,24 +370,12 @@ impl FlatpakArchive {
                     return bad();
                 }
                 modes.push(ModeEntry {
-                    uid: components[0]
-                        .as_u32()
-                        .ok_or_else(open_error)?
-                        .swap_bytes(),
-                    gid: components[1]
-                        .as_u32()
-                        .ok_or_else(open_error)?
-                        .swap_bytes(),
-                    mode: components[2]
-                        .as_u32()
-                        .ok_or_else(open_error)?
-                        .swap_bytes(),
+                    uid: components[0].as_u32().ok_or_else(open_error)?.swap_bytes(),
+                    gid: components[1].as_u32().ok_or_else(open_error)?.swap_bytes(),
+                    mode: components[2].as_u32().ok_or_else(open_error)?.swap_bytes(),
                 });
             }
-            let xattr_count = part_fields[1]
-                .as_array()
-                .ok_or_else(open_error)?
-                .len();
+            let xattr_count = part_fields[1].as_array().ok_or_else(open_error)?.len();
             let payload = take_bytes(&mut part_fields[2])?;
             let ops = part_fields[3].as_bytes().ok_or_else(open_error)?;
             let part_index = archive.parts.len();
@@ -431,18 +410,15 @@ impl FlatpakArchive {
         prefix: &str,
         depth: usize,
         entries: &mut Vec<FlatpakEntry>,
-        job: Option<&Job>,
+        job: Option<&dyn Job>,
     ) -> AResult<()> {
         if depth > 256 {
             return bad();
         }
-        if job.is_some_and(Job::is_cancelled) {
+        if job.is_some_and(|job| job.is_cancelled()) {
             return cancelled();
         }
-        let tree_bytes = self
-            .trees
-            .get(&tree_checksum)
-            .ok_or_else(open_error)?;
+        let tree_bytes = self.trees.get(&tree_checksum).ok_or_else(open_error)?;
         let tree_type = Type::parse(TREE_TYPE).map_err(|_| open_error())?;
         let tree = from_bytes(&tree_type, tree_bytes).map_err(|_| open_error())?;
         let fields = tree.as_tuple().ok_or_else(open_error)?;
@@ -506,7 +482,7 @@ impl FlatpakArchive {
         Ok(())
     }
 
-    fn entries(&self, job: Option<&Job>) -> AResult<Vec<FlatpakEntry>> {
+    fn entries(&self, job: Option<&dyn Job>) -> AResult<Vec<FlatpakEntry>> {
         let mut entries = Vec::new();
         self.walk_dir(self.root_tree, "", 0, &mut entries, job)?;
         Ok(entries)
@@ -548,7 +524,7 @@ impl Backend for Flatpak {
         !multipart && header.starts_with(b"flatpak\0")
     }
 
-    fn list(&self, path: &str, _: &str, job: Option<&Job>) -> AResult<Listing> {
+    fn list(&self, path: &str, _: &str, job: Option<&dyn Job>) -> AResult<Listing> {
         let archive = FlatpakArchive::load(path, job)?;
         let entries = archive.entries(job)?;
         if entries.is_empty() {
@@ -557,7 +533,6 @@ impl Backend for Flatpak {
         let mut listing = Listing {
             source: path.to_string(),
             type_: "flatpak".to_string(),
-            backend: BackendKind::Flatpak,
             method: "OSTree".to_string(),
             ..Default::default()
         };
@@ -571,13 +546,13 @@ impl Backend for Flatpak {
         items: &[Value],
         destination: &str,
         _: &str,
-        job: Option<&Job>,
+        job: Option<&dyn Job>,
     ) -> AResult<()> {
         let archive = FlatpakArchive::load(&listing.source, job)?;
         let entries = archive.entries(job)?;
         let mut selection = Selection::new(items);
         for entry in &entries {
-            if job.is_some_and(Job::is_cancelled) {
+            if job.is_some_and(|job| job.is_cancelled()) {
                 return cancelled();
             }
             if !selection.mark(&entry.full_path) {
@@ -615,7 +590,7 @@ impl Backend for Flatpak {
                     write_file(&output, |inner| {
                         let mut offset = 0usize;
                         while offset < data.len() {
-                            if job.is_some_and(Job::is_cancelled) {
+                            if job.is_some_and(|job| job.is_cancelled()) {
                                 return cancelled();
                             }
                             let end = (offset + 64 * 1024).min(data.len());

@@ -27,66 +27,7 @@ use crate::util::{
     split_ext, str_field, unique_token,
 };
 
-#[derive(Debug, Clone)]
-pub struct ArchiveError {
-    pub message: String,
-    pub password_required: bool,
-    pub cancelled: bool,
-    pub backend_unavailable: bool,
-    pub unsupported: bool,
-}
-
-impl ArchiveError {
-    fn new(message: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
-            password_required: false,
-            cancelled: false,
-            backend_unavailable: false,
-            unsupported: false,
-        }
-    }
-
-    fn unavailable(message: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
-            password_required: false,
-            cancelled: false,
-            backend_unavailable: true,
-            unsupported: false,
-        }
-    }
-
-    fn unsupported(message: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
-            password_required: false,
-            cancelled: false,
-            backend_unavailable: false,
-            unsupported: true,
-        }
-    }
-
-    fn password() -> Self {
-        Self {
-            message: "archive.the_correct_archive_password_is_required".to_string(),
-            password_required: true,
-            cancelled: false,
-            backend_unavailable: false,
-            unsupported: false,
-        }
-    }
-
-    fn cancelled() -> Self {
-        Self {
-            message: "main.operation_canceled".to_string(),
-            password_required: false,
-            cancelled: true,
-            backend_unavailable: false,
-            unsupported: false,
-        }
-    }
-}
+pub use antares_backends::ArchiveError;
 
 type AResult<T> = Result<T, ArchiveError>;
 
@@ -2355,12 +2296,44 @@ mod tests {
                 BackendKind::ArcMax,
                 BackendKind::Xp3,
                 BackendKind::AppImage,
-                BackendKind::Flatpak,
-                BackendKind::Asar,
+                BackendKind::Antares,
                 BackendKind::Isomage,
                 BackendKind::LibArchive,
                 BackendKind::SevenZip,
             ]
         );
+    }
+
+    #[test]
+    fn legacy_backend_ids_map_to_consolidated_antares() {
+        let behavior = Behavior::from_value(&serde_json::json!({
+            "backendOrder": ["asar", "rust-tar", "flatpak", "electron-asar", "antares"],
+            "disabledBackends": ["flatpak", "asar"]
+        }));
+        assert_eq!(behavior.backend_order[0], BackendKind::Antares);
+        assert_eq!(behavior.backend_order[1], BackendKind::RustTar);
+        assert_eq!(behavior.backend_order.len(), BackendKind::ALL.len());
+        assert_eq!(
+            behavior
+                .backend_order
+                .iter()
+                .filter(|kind| **kind == BackendKind::Antares)
+                .count(),
+            1
+        );
+        assert_eq!(behavior.disabled_backends, BackendKind::Antares.bit());
+        assert!(!behavior.backend_enabled(BackendKind::Antares));
+
+        let enabled = Behavior::from_value(&serde_json::json!({
+            "backendOrder": ["flatpak", "asar"],
+            "disabledBackends": ["asar"]
+        }));
+        assert_eq!(enabled.disabled_backends, BackendKind::Antares.bit());
+        assert_eq!(
+            enabled.enabled_backends().first(),
+            Some(&BackendKind::RustZip)
+        );
+        assert!(enabled.backend_order.contains(&BackendKind::Antares));
+        assert!(enabled.backend_order.contains(&BackendKind::Isomage));
     }
 }

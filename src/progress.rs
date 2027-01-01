@@ -71,6 +71,24 @@ impl Job {
     }
 }
 
+impl antares_backends::Job for Job {
+    fn is_cancelled(&self) -> bool {
+        Job::is_cancelled(self)
+    }
+
+    fn set_label(&self, label: &str) {
+        Job::set_label(self, label);
+    }
+
+    fn add_done(&self, bytes: i64) {
+        Job::add_done(self, bytes);
+    }
+
+    fn set_total(&self, total: i64) {
+        Job::set_total(self, total);
+    }
+}
+
 fn registry() -> &'static Mutex<HashMap<String, Arc<Job>>> {
     static REGISTRY: OnceLock<Mutex<HashMap<String, Arc<Job>>>> = OnceLock::new();
     REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))

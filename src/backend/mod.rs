@@ -12,8 +12,7 @@ pub(super) enum BackendKind {
     ArcMax,
     Xp3,
     AppImage,
-    Flatpak,
-    Asar,
+    Antares,
     Isomage,
 }
 
@@ -24,7 +23,7 @@ impl Default for BackendKind {
 }
 
 impl BackendKind {
-    pub(super) const ALL: [BackendKind; 13] = [
+    pub(super) const ALL: [BackendKind; 12] = [
         BackendKind::RustZip,
         BackendKind::RustTar,
         BackendKind::SevenTurbo,
@@ -33,8 +32,7 @@ impl BackendKind {
         BackendKind::ArcMax,
         BackendKind::Xp3,
         BackendKind::AppImage,
-        BackendKind::Flatpak,
-        BackendKind::Asar,
+        BackendKind::Antares,
         BackendKind::Isomage,
         BackendKind::LibArchive,
         BackendKind::SevenZip,
@@ -48,8 +46,9 @@ impl BackendKind {
             "arcmax" => Some(Self::ArcMax),
             "xp3" | "xp3-tool" | "xp3-rs" => Some(Self::Xp3),
             "appimage" | "squashfs" => Some(Self::AppImage),
-            "flatpak" => Some(Self::Flatpak),
-            "asar" | "electron-asar" | "electron_asar" => Some(Self::Asar),
+            "antares" | "flatpak" | "asar" | "electron-asar" | "electron_asar" => {
+                Some(Self::Antares)
+            }
             "isomage" | "iso" | "wim" => Some(Self::Isomage),
             "libarchive" => Some(BackendKind::LibArchive),
             "sevenzip" | "7z" | "7zip" => Some(BackendKind::SevenZip),
@@ -64,10 +63,8 @@ impl BackendKind {
     }
 }
 
+mod antares;
 mod arc;
-mod asar;
-mod dmg;
-mod flatpak;
 mod isomage;
 mod native;
 mod pigzpp;
@@ -137,8 +134,7 @@ impl BackendKind {
             Self::ArcMax => &arc::ArcMax,
             Self::Xp3 => &xp3::Xp3,
             Self::AppImage => &squashfs::AppImage,
-            Self::Flatpak => &flatpak::Flatpak,
-            Self::Asar => &asar::Asar,
+            Self::Antares => &antares::Antares,
             Self::Isomage => &isomage::Isomage,
         }
     }

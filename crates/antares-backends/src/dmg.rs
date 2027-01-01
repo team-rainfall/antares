@@ -131,18 +131,21 @@ fn keyed_data(text: &str) -> Option<&str> {
 
 fn plist_blkx_blobs(xml: &str) -> AResult<Vec<Vec<u8>>> {
     let key = "<key>blkx</key>";
-    let key_end = xml.find(key).ok_or_else(|| {
-        ArchiveError::unsupported("archive.could_not_read_the_archive_contents")
-    })? + key.len();
+    let key_end = xml
+        .find(key)
+        .ok_or_else(|| ArchiveError::unsupported("archive.could_not_read_the_archive_contents"))?
+        + key.len();
     let array_open = "<array>";
     let array_close = "</array>";
-    let array_start = xml[key_end..].find(array_open).ok_or_else(|| {
-        ArchiveError::unsupported("archive.could_not_read_the_archive_contents")
-    })? + key_end
+    let array_start = xml[key_end..]
+        .find(array_open)
+        .ok_or_else(|| ArchiveError::unsupported("archive.could_not_read_the_archive_contents"))?
+        + key_end
         + array_open.len();
-    let array_end = xml[array_start..].find(array_close).ok_or_else(|| {
-        ArchiveError::unsupported("archive.could_not_read_the_archive_contents")
-    })? + array_start;
+    let array_end = xml[array_start..]
+        .find(array_close)
+        .ok_or_else(|| ArchiveError::unsupported("archive.could_not_read_the_archive_contents"))?
+        + array_start;
     let body = &xml[array_start..array_end];
     let mut blobs = Vec::new();
     let mut position = 0usize;
@@ -189,9 +192,9 @@ fn build_partition(blob: &[u8], koly: Koly, file_len: u64) -> AResult<Partition>
         return bad();
     }
     let sector_count = be_u64(&blob[16..24]);
-    let length = sector_count.checked_mul(512).ok_or_else(|| {
-        ArchiveError::unsupported("archive.could_not_read_the_archive_contents")
-    })?;
+    let length = sector_count
+        .checked_mul(512)
+        .ok_or_else(|| ArchiveError::unsupported("archive.could_not_read_the_archive_contents"))?;
     if length == 0 {
         return bad();
     }
@@ -226,9 +229,12 @@ fn build_partition(blob: &[u8], koly: Koly, file_len: u64) -> AResult<Partition>
         let kind = match kind_code {
             0 | 2 => ChunkKind::Zero,
             1 => {
-                let offset = koly.data_fork_offset.checked_add(compressed_offset).ok_or_else(|| {
-                    ArchiveError::unsupported("archive.could_not_read_the_archive_contents")
-                })?;
+                let offset = koly
+                    .data_fork_offset
+                    .checked_add(compressed_offset)
+                    .ok_or_else(|| {
+                        ArchiveError::unsupported("archive.could_not_read_the_archive_contents")
+                    })?;
                 if offset
                     .checked_add(compressed_length)
                     .is_none_or(|end| end > file_len)
@@ -241,9 +247,12 @@ fn build_partition(blob: &[u8], koly: Koly, file_len: u64) -> AResult<Partition>
                 }
             }
             0x8000_0005 => {
-                let offset = koly.data_fork_offset.checked_add(compressed_offset).ok_or_else(|| {
-                    ArchiveError::unsupported("archive.could_not_read_the_archive_contents")
-                })?;
+                let offset = koly
+                    .data_fork_offset
+                    .checked_add(compressed_offset)
+                    .ok_or_else(|| {
+                        ArchiveError::unsupported("archive.could_not_read_the_archive_contents")
+                    })?;
                 if offset
                     .checked_add(compressed_length)
                     .is_none_or(|end| end > file_len)
@@ -256,9 +265,12 @@ fn build_partition(blob: &[u8], koly: Koly, file_len: u64) -> AResult<Partition>
                 }
             }
             0x8000_0006 => {
-                let offset = koly.data_fork_offset.checked_add(compressed_offset).ok_or_else(|| {
-                    ArchiveError::unsupported("archive.could_not_read_the_archive_contents")
-                })?;
+                let offset = koly
+                    .data_fork_offset
+                    .checked_add(compressed_offset)
+                    .ok_or_else(|| {
+                        ArchiveError::unsupported("archive.could_not_read_the_archive_contents")
+                    })?;
                 if offset
                     .checked_add(compressed_length)
                     .is_none_or(|end| end > file_len)
@@ -411,17 +423,14 @@ impl DmgReader {
         if output.is_empty() || position >= self.length {
             return Ok(0);
         }
-        let wanted = output
-            .len()
-            .min((self.length - position) as usize);
+        let wanted = output.len().min((self.length - position) as usize);
         let mut done = 0usize;
         while done < wanted {
             let current = position + done as u64;
             if let Some(index) = self.locate_chunk(current) {
                 let chunk = self.partition.chunks[index].clone();
                 let within = current - chunk.virtual_offset;
-                let available = (chunk.size - within)
-                    .min((wanted - done) as u64) as usize;
+                let available = (chunk.size - within).min((wanted - done) as u64) as usize;
                 match chunk.kind {
                     ChunkKind::Zero => {
                         output[done..done + available].fill(0);
@@ -439,9 +448,7 @@ impl DmgReader {
                             })?;
                         let data = &self.cache[cache_position].1;
                         let start = usize::try_from(within).map_err(|_| {
-                            ArchiveError::unsupported(
-                                "archive.could_not_read_the_archive_contents",
-                            )
+                            ArchiveError::unsupported("archive.could_not_read_the_archive_contents")
                         })?;
                         output[done..done + available]
                             .copy_from_slice(&data[start..start + available]);
@@ -490,21 +497,20 @@ impl Seek for DmgReader {
     }
 }
 
-fn open_hfs(path: &str, job: Option<&Job>) -> AResult<DmgReader> {
+fn open_hfs(path: &str, job: Option<&dyn Job>) -> AResult<DmgReader> {
     let (koly, file_len) = parse_koly(path)?;
     let mut file = File::open(path).map_err(archive_io_error)?;
     file.seek(SeekFrom::Start(koly.xml_offset))
         .map_err(archive_io_error)?;
-    let xml_len = usize::try_from(koly.xml_length).map_err(|_| {
-        ArchiveError::unsupported("archive.could_not_read_the_archive_contents")
-    })?;
+    let xml_len = usize::try_from(koly.xml_length)
+        .map_err(|_| ArchiveError::unsupported("archive.could_not_read_the_archive_contents"))?;
     let mut xml_bytes = vec![0u8; xml_len];
     file.read_exact(&mut xml_bytes).map_err(archive_io_error)?;
     let xml = String::from_utf8_lossy(&xml_bytes);
     let blobs = plist_blkx_blobs(&xml)?;
     let _ = koly.sector_count;
     for blob in blobs {
-        if job.is_some_and(Job::is_cancelled) {
+        if job.is_some_and(|job| job.is_cancelled()) {
             return cancelled();
         }
         let Ok(partition) = build_partition(&blob, koly, file_len) else {
@@ -588,14 +594,16 @@ fn read_segments(
     while done < output.len() {
         let position = offset + done as u64;
         let Some(segment) = segments.iter().find(|segment| {
-            position >= segment.logical_start
-                && position < segment.logical_start + segment.length
+            position >= segment.logical_start && position < segment.logical_start + segment.length
         }) else {
             return bad();
         };
         let within = position - segment.logical_start;
         let want = ((segment.length - within).min((output.len() - done) as u64)) as usize;
-        let count = reader.read_at_position(segment.volume_offset + within, &mut output[done..done + want])?;
+        let count = reader.read_at_position(
+            segment.volume_offset + within,
+            &mut output[done..done + want],
+        )?;
         if count == 0 {
             return bad();
         }
@@ -649,7 +657,7 @@ fn fork_from_record(data: &[u8]) -> ForkData {
 fn catalog_records(
     reader: &mut DmgReader,
     header: &VolumeHeader,
-    job: Option<&Job>,
+    job: Option<&dyn Job>,
 ) -> AResult<(Vec<DirRecord>, Vec<FileRecord>)> {
     let block_size = u64::from(header.block_size);
     let catalog_segments = fork_segments(&header.cat_file, block_size, reader.length)?;
@@ -677,7 +685,7 @@ fn catalog_records(
     let mut node_index = first_leaf;
     let mut visited = 0u64;
     while node_index != 0 {
-        if job.is_some_and(Job::is_cancelled) {
+        if job.is_some_and(|job| job.is_cancelled()) {
             return cancelled();
         }
         visited += 1;
@@ -863,11 +871,12 @@ fn emit_children(
     visited.pop();
 }
 
-fn parse_hfs(reader: &mut DmgReader, job: Option<&Job>) -> AResult<HfsVolume> {
-    let header = ::isomage::formats::hfsplus::parse_volume_header(reader).map_err(|error| match error {
-        ::isomage::formats::hfsplus::Error::Io(io) => archive_io_error(io),
-        _ => ArchiveError::unsupported("archive.could_not_read_the_archive_contents"),
-    })?;
+fn parse_hfs(reader: &mut DmgReader, job: Option<&dyn Job>) -> AResult<HfsVolume> {
+    let header =
+        ::isomage::formats::hfsplus::parse_volume_header(reader).map_err(|error| match error {
+            ::isomage::formats::hfsplus::Error::Io(io) => archive_io_error(io),
+            _ => ArchiveError::unsupported("archive.could_not_read_the_archive_contents"),
+        })?;
     let (dirs, files) = catalog_records(reader, &header, job)?;
     let mut children: HashMap<u32, Vec<Child>> = HashMap::new();
     for dir in dirs {
@@ -884,15 +893,7 @@ fn parse_hfs(reader: &mut DmgReader, job: Option<&Job>) -> AResult<HfsVolume> {
     }
     let mut entries = Vec::new();
     let mut visited = Vec::new();
-    emit_children(
-        2,
-        "",
-        &children,
-        &files,
-        &mut entries,
-        0,
-        &mut visited,
-    );
+    emit_children(2, "", &children, &files, &mut entries, 0, &mut visited);
     if entries.is_empty() {
         return bad();
     }
@@ -902,18 +903,17 @@ fn parse_hfs(reader: &mut DmgReader, job: Option<&Job>) -> AResult<HfsVolume> {
     })
 }
 
-pub(super) fn list(path: &str, job: Option<&Job>) -> AResult<Listing> {
+pub(super) fn list(path: &str, job: Option<&dyn Job>) -> AResult<Listing> {
     let mut reader = open_hfs(path, job)?;
     let volume = parse_hfs(&mut reader, job)?;
     let mut listing = Listing {
         source: path.to_string(),
         type_: "dmg".to_string(),
-        backend: BackendKind::Isomage,
         method: "UDIF".to_string(),
         ..Default::default()
     };
     for entry in &volume.entries {
-        if job.is_some_and(Job::is_cancelled) {
+        if job.is_some_and(|job| job.is_cancelled()) {
             return cancelled();
         }
         let size = if entry.directory {
@@ -921,7 +921,13 @@ pub(super) fn list(path: &str, job: Option<&Job>) -> AResult<Listing> {
         } else {
             i64::try_from(entry.size).unwrap_or(i64::MAX)
         };
-        let mut item = describe(&entry.full_path, &entry.full_path, entry.directory, size, None);
+        let mut item = describe(
+            &entry.full_path,
+            &entry.full_path,
+            entry.directory,
+            size,
+            None,
+        );
         if let Value::Object(ref mut map) = item {
             map.insert(
                 "mode".to_string(),
@@ -938,11 +944,11 @@ fn read_entry_bytes(
     reader: &mut DmgReader,
     block_size: u64,
     entry: &HfsEntry,
-    job: Option<&Job>,
+    job: Option<&dyn Job>,
 ) -> AResult<Vec<u8>> {
-    let fork = entry.fork.ok_or_else(|| {
-        ArchiveError::unsupported("archive.could_not_read_the_archive_contents")
-    })?;
+    let fork = entry
+        .fork
+        .ok_or_else(|| ArchiveError::unsupported("archive.could_not_read_the_archive_contents"))?;
     if entry.size > MAX_CHUNK_SIZE {
         return bad();
     }
@@ -957,11 +963,12 @@ fn read_entry_bytes(
         let take = segment.length.min(entry.size - done);
         let mut offset = 0u64;
         while offset < take {
-            if job.is_some_and(Job::is_cancelled) {
+            if job.is_some_and(|job| job.is_cancelled()) {
                 return cancelled();
             }
             let want = (take - offset).min(buffer.len() as u64) as usize;
-            let count = reader.read_at_position(segment.volume_offset + offset, &mut buffer[..want])?;
+            let count =
+                reader.read_at_position(segment.volume_offset + offset, &mut buffer[..want])?;
             if count == 0 {
                 return bad();
             }
@@ -981,11 +988,11 @@ fn copy_entry<W: Write + ?Sized>(
     block_size: u64,
     entry: &HfsEntry,
     writer: &mut W,
-    job: Option<&Job>,
+    job: Option<&dyn Job>,
 ) -> AResult<()> {
-    let fork = entry.fork.ok_or_else(|| {
-        ArchiveError::unsupported("archive.could_not_read_the_archive_contents")
-    })?;
+    let fork = entry
+        .fork
+        .ok_or_else(|| ArchiveError::unsupported("archive.could_not_read_the_archive_contents"))?;
     let segments = fork_segments(&fork, block_size, reader.length)?;
     let mut remaining = entry.size;
     let mut buffer = [0u8; 64 * 1024];
@@ -996,15 +1003,18 @@ fn copy_entry<W: Write + ?Sized>(
         let take = segment.length.min(remaining);
         let mut offset = 0u64;
         while offset < take {
-            if job.is_some_and(Job::is_cancelled) {
+            if job.is_some_and(|job| job.is_cancelled()) {
                 return cancelled();
             }
             let want = (take - offset).min(buffer.len() as u64) as usize;
-            let count = reader.read_at_position(segment.volume_offset + offset, &mut buffer[..want])?;
+            let count =
+                reader.read_at_position(segment.volume_offset + offset, &mut buffer[..want])?;
             if count == 0 {
                 return bad();
             }
-            writer.write_all(&buffer[..count]).map_err(archive_io_error)?;
+            writer
+                .write_all(&buffer[..count])
+                .map_err(archive_io_error)?;
             if let Some(job) = job {
                 job.add_done(count as i64);
             }
@@ -1022,14 +1032,14 @@ pub(super) fn extract(
     listing: &Listing,
     items: &[Value],
     destination: &str,
-    job: Option<&Job>,
+    job: Option<&dyn Job>,
 ) -> AResult<()> {
     let mut reader = open_hfs(&listing.source, job)?;
     let volume = parse_hfs(&mut reader, job)?;
     let mut selection = Selection::new(items);
     let single = items.len() == 1 && !item_is_dir(&items[0]);
     for entry in &volume.entries {
-        if job.is_some_and(Job::is_cancelled) {
+        if job.is_some_and(|job| job.is_cancelled()) {
             return cancelled();
         }
         if !selection.mark(&entry.full_path) {

@@ -3,7 +3,7 @@
 use super::*;
 use serde_json::Map;
 
-pub(super) struct Asar;
+pub struct Asar;
 
 fn bad<T>() -> AResult<T> {
     Err(ArchiveError::unsupported(
@@ -53,10 +53,10 @@ fn walk_files(
     files: &Map<String, Value>,
     prefix: &str,
     entries: &mut Vec<AsarEntry>,
-    job: Option<&Job>,
+    job: Option<&dyn Job>,
 ) -> AResult<()> {
     for (name, value) in files {
-        if job.is_some_and(Job::is_cancelled) {
+        if job.is_some_and(|job| job.is_cancelled()) {
             return cancelled();
         }
         let object = value.as_object().ok_or_else(|| {
@@ -91,10 +91,9 @@ fn walk_files(
             });
             continue;
         }
-        let size = object
-            .get("size")
-            .and_then(json_u64)
-            .ok_or_else(|| ArchiveError::unsupported("archive.could_not_read_the_archive_contents"))?;
+        let size = object.get("size").and_then(json_u64).ok_or_else(|| {
+            ArchiveError::unsupported("archive.could_not_read_the_archive_contents")
+        })?;
         let unpacked = object
             .get("unpacked")
             .and_then(Value::as_bool)
@@ -107,8 +106,9 @@ fn walk_files(
             0
         } else {
             match object.get("offset") {
-                Some(value) => json_u64(value)
-                    .ok_or_else(|| ArchiveError::new("archive.could_not_read_the_archive_contents"))?,
+                Some(value) => json_u64(value).ok_or_else(|| {
+                    ArchiveError::new("archive.could_not_read_the_archive_contents")
+                })?,
                 None if size == 0 => 0,
                 None => return bad(),
             }
@@ -127,12 +127,9 @@ fn walk_files(
 }
 
 impl AsarArchive {
-    fn load(path: &str, job: Option<&Job>) -> AResult<Self> {
+    fn load(path: &str, job: Option<&dyn Job>) -> AResult<Self> {
         let mut file = File::open(path).map_err(archive_io_error)?;
-        let file_len = file
-            .metadata()
-            .map_err(archive_io_error)?
-            .len();
+        let file_len = file.metadata().map_err(archive_io_error)?.len();
         let mut header = [0u8; 16];
         file.read_exact(&mut header).map_err(|_| {
             ArchiveError::unsupported("archive.could_not_read_the_archive_contents")
@@ -147,9 +144,9 @@ impl AsarArchive {
         {
             return bad();
         }
-        let data_offset = 8u64
-            .checked_add(header_pickle_len)
-            .ok_or_else(|| ArchiveError::unsupported("archive.could_not_read_the_archive_contents"))?;
+        let data_offset = 8u64.checked_add(header_pickle_len).ok_or_else(|| {
+            ArchiveError::unsupported("archive.could_not_read_the_archive_contents")
+        })?;
         if data_offset > file_len
             || json_len > 512 * 1024 * 1024
             || 16u64.saturating_add(json_len) > data_offset
@@ -169,13 +166,18 @@ impl AsarArchive {
         let files = root
             .get("files")
             .and_then(Value::as_object)
-            .ok_or_else(|| ArchiveError::unsupported("archive.could_not_read_the_archive_contents"))?;
+            .ok_or_else(|| {
+                ArchiveError::unsupported("archive.could_not_read_the_archive_contents")
+            })?;
         let mut entries = Vec::new();
         walk_files(files, "", &mut entries, job)?;
         let data_len = file_len - data_offset;
         for entry in &entries {
             if let AsarNode::File {
-                offset, size, unpacked: false, ..
+                offset,
+                size,
+                unpacked: false,
+                ..
             } = entry.node
             {
                 let end = offset.checked_add(size).ok_or_else(|| {
@@ -203,24 +205,21 @@ impl Backend for Asar {
         size_payload_len == 4 && header_pickle_len >= 12 && header_pickle_len % 4 == 0
     }
 
-    fn list(&self, path: &str, _: &str, job: Option<&Job>) -> AResult<Listing> {
+    fn list(&self, path: &str, _: &str, job: Option<&dyn Job>) -> AResult<Listing> {
         let archive = AsarArchive::load(path, job)?;
         let mut listing = Listing {
             source: path.to_string(),
             type_: "asar".to_string(),
-            backend: BackendKind::Asar,
             method: "Store".to_string(),
             ..Default::default()
         };
         for entry in &archive.entries {
-            if job.is_some_and(Job::is_cancelled) {
+            if job.is_some_and(|job| job.is_cancelled()) {
                 return cancelled();
             }
             let (directory, size) = match &entry.node {
                 AsarNode::Directory => (true, 0i64),
-                AsarNode::File { size, .. } => {
-                    (false, i64::try_from(*size).unwrap_or(i64::MAX))
-                }
+                AsarNode::File { size, .. } => (false, i64::try_from(*size).unwrap_or(i64::MAX)),
                 AsarNode::Symlink(_) => (false, 0),
             };
             let mut item = describe(&entry.full_path, &entry.full_path, directory, size, None);
@@ -273,7 +272,7 @@ impl Backend for Asar {
         items: &[Value],
         destination: &str,
         _: &str,
-        job: Option<&Job>,
+        job: Option<&dyn Job>,
     ) -> AResult<()> {
         let archive = AsarArchive::load(&listing.source, job)?;
         let mut selection = Selection::new(items);
@@ -281,7 +280,7 @@ impl Backend for Asar {
         let unpacked_root = format!("{}.unpacked", listing.source);
         let mut file = File::open(&listing.source).map_err(archive_io_error)?;
         for entry in &archive.entries {
-            if job.is_some_and(Job::is_cancelled) {
+            if job.is_some_and(|job| job.is_cancelled()) {
                 return cancelled();
             }
             if !selection.mark(&entry.full_path) {
@@ -303,8 +302,7 @@ impl Backend for Asar {
                         if fs::symlink_metadata(&output).is_ok() {
                             let _ = fs::remove_file(&output);
                         }
-                        std::os::unix::fs::symlink(target, &output)
-                            .map_err(archive_io_error)?;
+                        std::os::unix::fs::symlink(target, &output).map_err(archive_io_error)?;
                     }
                     #[cfg(not(unix))]
                     {
@@ -326,43 +324,41 @@ impl Backend for Asar {
                         let mut source_file: Option<File> = None;
                         if *unpacked {
                             let source_path = Path::new(&unpacked_root).join(&entry.full_path);
-                            let unpacked = File::open(&source_path).map_err(|error| {
-                                ArchiveError::new(error.to_string())
-                            })?;
+                            let unpacked = File::open(&source_path)
+                                .map_err(|error| ArchiveError::new(error.to_string()))?;
                             source_file = Some(unpacked);
                         } else {
-                            let start = archive
-                                .data_offset
-                                .checked_add(*offset)
-                                .ok_or_else(|| {
+                            let start =
+                                archive.data_offset.checked_add(*offset).ok_or_else(|| {
                                     ArchiveError::unsupported(
                                         "archive.could_not_read_the_archive_contents",
                                     )
                                 })?;
-                            file.seek(SeekFrom::Start(start)).map_err(archive_io_error)?;
+                            file.seek(SeekFrom::Start(start))
+                                .map_err(archive_io_error)?;
                         }
                         let mut buffer = [0u8; 64 * 1024];
                         while remaining > 0 {
-                            if job.is_some_and(Job::is_cancelled) {
+                            if job.is_some_and(|job| job.is_cancelled()) {
                                 return cancelled();
                             }
                             let want = remaining.min(buffer.len() as u64) as usize;
                             let count = if let Some(source) = source_file.as_mut() {
-                                let count = source
-                                    .read(&mut buffer[..want])
-                                    .map_err(archive_io_error)?;
+                                let count =
+                                    source.read(&mut buffer[..want]).map_err(archive_io_error)?;
                                 if count == 0 {
                                     return fail("archive.could_not_read_the_archive_contents");
                                 }
                                 count
                             } else {
-                                file.read_exact(&mut buffer[..want])
-                                    .map_err(|_| ArchiveError::new(
-                                        "archive.could_not_read_the_archive_contents",
-                                    ))?;
+                                file.read_exact(&mut buffer[..want]).map_err(|_| {
+                                    ArchiveError::new("archive.could_not_read_the_archive_contents")
+                                })?;
                                 want
                             };
-                            inner.write_all(&buffer[..count]).map_err(archive_io_error)?;
+                            inner
+                                .write_all(&buffer[..count])
+                                .map_err(archive_io_error)?;
                             if let Some(job) = job {
                                 job.add_done(count as i64);
                             }

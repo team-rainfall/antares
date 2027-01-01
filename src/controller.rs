@@ -186,7 +186,7 @@ impl Default for AppRust {
             allow_crc_errors: false,
             trailing_slash_directories: true,
             preview_size_limit_bytes: 32 * 1024 * 1024,
-            backend_order: QString::from(r#"["rust-zip","rust-tar","sevenz-turbo","rar-rs","pigzpp","arcmax","xp3","appimage","flatpak","asar","isomage","libarchive","sevenzip"]"#),
+            backend_order: QString::from(r#"["rust-zip","rust-tar","sevenz-turbo","rar-rs","pigzpp","arcmax","xp3","appimage","antares","isomage","libarchive","sevenzip"]"#),
             disabled_backends: QString::from("[]"),
             progress_token: String::new(),
             progress_counter: 0,
@@ -348,7 +348,7 @@ impl ffi::App {
         };
         let order = normalize(
             &order_json.to_string(),
-            json!(["rust-zip", "rust-tar", "sevenz-turbo", "rar-rs", "pigzpp", "arcmax", "xp3", "appimage", "flatpak", "asar", "isomage", "libarchive", "sevenzip"]),
+            json!(["rust-zip", "rust-tar", "sevenz-turbo", "rar-rs", "pigzpp", "arcmax", "xp3", "appimage", "antares", "isomage", "libarchive", "sevenzip"]),
         );
         let disabled = normalize(&disabled_json.to_string(), json!([]));
         let mut state = self.as_mut().rust_mut();
@@ -506,7 +506,7 @@ impl ffi::App {
         let order = serde_json::from_str::<Value>(&self.backend_order.to_string())
             .ok()
             .filter(Value::is_array)
-            .unwrap_or_else(|| json!(["rust-zip", "rust-tar", "sevenz-turbo", "rar-rs", "pigzpp", "arcmax", "xp3", "appimage", "flatpak", "asar", "isomage", "libarchive", "sevenzip"]));
+            .unwrap_or_else(|| json!(["rust-zip", "rust-tar", "sevenz-turbo", "rar-rs", "pigzpp", "arcmax", "xp3", "appimage", "antares", "isomage", "libarchive", "sevenzip"]));
         let disabled = serde_json::from_str::<Value>(&self.disabled_backends.to_string())
             .ok()
             .filter(Value::is_array)

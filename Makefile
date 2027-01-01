@@ -29,7 +29,7 @@ PROGRAM := $(BUILD_DIR)/$(APP)
 CARGO_BIN := $(CARGO_TARGET_DIR)/$(PROFILE)/$(APP)
 PACKAGE_NAME := $(APP)-$(VERSION)-linux-$(shell uname -m)
 RUST_STAMP := $(WORK)/cargo.stamp
-RUST_SOURCES := Cargo.toml Cargo.lock build.rs $(wildcard src/*.rs src/backend/*.rs) $(wildcard src/*.h) \
+RUST_SOURCES := Cargo.toml Cargo.lock build.rs crates/antares-backends/Cargo.toml $(wildcard crates/antares-backends/src/*.rs) $(wildcard src/*.rs src/backend/*.rs) $(wildcard src/*.h) \
 	$(wildcard src/*.cpp src/backend/*.cpp vendor/pigzpp/* vendor/zopfli/*) $(wildcard qml/*.qml) $(wildcard qml/*.js) \
 	$(wildcard qml/icons/*.svg) $(wildcard qml/icons/*.png) $(wildcard translations/*.ts) \
 	packaging/$(APP_ID).svg $(META_SOURCE) licenses/third-party.json LICENSE

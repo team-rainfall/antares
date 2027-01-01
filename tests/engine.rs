@@ -705,8 +705,7 @@ fn crc_error_access_option_works_across_zip_backends() {
         "arcmax",
         "xp3",
         "appimage",
-        "flatpak",
-        "asar",
+        "antares",
         "isomage",
         "libarchive",
         "sevenzip",
@@ -773,8 +772,7 @@ fn crc_error_access_option_works_for_pigzpp_gzip_streams() {
         "arcmax",
         "xp3",
         "appimage",
-        "flatpak",
-        "asar",
+        "antares",
         "isomage",
         "libarchive",
         "sevenzip",
@@ -1003,7 +1001,7 @@ fn rar_rs_reads_and_extracts_without_rar_creation() {
     let fx = Fixture::new();
     let disabled = json!([
         "libarchive", "sevenzip", "rust-zip", "rust-tar", "sevenz-turbo",
-        "pigzpp", "arcmax", "xp3", "appimage", "flatpak", "asar", "isomage"
+        "pigzpp", "arcmax", "xp3", "appimage", "antares", "isomage"
     ]);
     let archive = fx.p("测试.rar");
     fs::write(&archive, include_bytes!("fixtures/rar5-sample.rar")).unwrap();
@@ -1873,11 +1871,11 @@ fn flatpak_backend_reads_and_extracts_read_only_bundle() {
     fs::write(&archive, make_flatpak_bundle()).unwrap();
     let disabled = json!([
         "rust-zip", "rust-tar", "sevenz-turbo", "rar-rs", "pigzpp",
-        "arcmax", "xp3", "appimage", "asar", "isomage", "libarchive", "sevenzip"
+        "arcmax", "xp3", "appimage", "isomage", "libarchive", "sevenzip"
     ]);
     let read = run(json!({
         "operation": "read", "archive": archive,
-        "backendOrder": ["flatpak"], "disabledBackends": disabled
+        "backendOrder": ["antares"], "disabledBackends": disabled
     }));
     assert!(read.get("error").is_none(), "{read}");
     assert_eq!(read["writable"], false, "{read}");
@@ -1903,7 +1901,7 @@ fn flatpak_backend_reads_and_extracts_read_only_bundle() {
     fs::create_dir_all(&destination).unwrap();
     let extracted = run(json!({
         "operation": "extract", "archive": archive,
-        "backendOrder": ["flatpak"], "disabledBackends": disabled,
+        "backendOrder": ["antares"], "disabledBackends": disabled,
         "items": [{"fullPath": "files", "isDirectory": true}],
         "destination": destination
     }));
@@ -1920,7 +1918,7 @@ fn flatpak_backend_reads_and_extracts_read_only_bundle() {
 
     let tested = run(json!({
         "operation": "test", "archive": archive,
-        "backendOrder": ["flatpak"], "disabledBackends": disabled
+        "backendOrder": ["antares"], "disabledBackends": disabled
     }));
     assert_eq!(tested["ok"], true, "{tested}");
     assert_eq!(tested["testedEntries"], 2, "{tested}");
@@ -1962,10 +1960,10 @@ fn asar_backend_reads_and_extracts_entries() {
     fs::create_dir_all(&unpacked_dir).unwrap();
     fs::write(format!("{unpacked_dir}/unpacked.bin"), b"extdata").unwrap();
     let backend = json!({
-        "backendOrder": ["asar"],
+        "backendOrder": ["antares"],
         "disabledBackends": [
             "rust-zip", "rust-tar", "sevenz-turbo", "rar-rs", "pigzpp",
-            "arcmax", "xp3", "appimage", "flatpak", "isomage", "libarchive", "sevenzip"
+            "arcmax", "xp3", "appimage", "isomage", "libarchive", "sevenzip"
         ]
     });
     let mut read_request = backend.clone();
@@ -1990,10 +1988,10 @@ fn asar_backend_reads_and_extracts_entries() {
     fs::create_dir_all(&destination).unwrap();
     let extracted = run(json!({
         "operation": "extract", "archive": archive,
-        "backendOrder": ["asar"],
+        "backendOrder": ["antares"],
         "disabledBackends": [
             "rust-zip", "rust-tar", "sevenz-turbo", "rar-rs", "pigzpp",
-            "arcmax", "xp3", "appimage", "flatpak", "isomage", "libarchive", "sevenzip"
+            "arcmax", "xp3", "appimage", "isomage", "libarchive", "sevenzip"
         ],
         "items": [
             {"fullPath": "dir", "isDirectory": true},
@@ -2011,10 +2009,10 @@ fn asar_backend_reads_and_extracts_entries() {
 
     let props = run(json!({
         "operation": "properties", "archive": archive,
-        "backendOrder": ["asar"],
+        "backendOrder": ["antares"],
         "disabledBackends": [
             "rust-zip", "rust-tar", "sevenz-turbo", "rar-rs", "pigzpp",
-            "arcmax", "xp3", "appimage", "flatpak", "isomage", "libarchive", "sevenzip"
+            "arcmax", "xp3", "appimage", "isomage", "libarchive", "sevenzip"
         ]
     }));
     assert_eq!(props["archiveType"], "ASAR archive", "{props}");
@@ -2096,7 +2094,7 @@ fn isomage_backend_reads_iso_and_wim_images() {
     fs::write(&iso, build_test_iso()).unwrap();
     let disabled = json!([
         "rust-zip", "rust-tar", "sevenz-turbo", "rar-rs", "pigzpp",
-        "arcmax", "xp3", "appimage", "flatpak", "asar", "libarchive", "sevenzip"
+        "arcmax", "xp3", "appimage", "antares", "libarchive", "sevenzip"
     ]);
     let read = run(json!({
         "operation": "read", "archive": iso,
@@ -2290,17 +2288,17 @@ fn build_test_dmg() -> Vec<u8> {
 }
 
 #[test]
-fn isomage_backend_reads_and_extracts_dmg_hfs_image() {
+fn antares_backend_reads_and_extracts_dmg_hfs_image() {
     let fx = Fixture::new();
     let archive = fx.p("test.dmg");
     fs::write(&archive, build_test_dmg()).unwrap();
     let disabled = json!([
         "rust-zip", "rust-tar", "sevenz-turbo", "rar-rs", "pigzpp",
-        "arcmax", "xp3", "appimage", "flatpak", "asar", "libarchive", "sevenzip"
+        "arcmax", "xp3", "appimage", "isomage", "libarchive", "sevenzip"
     ]);
     let read = run(json!({
         "operation": "read", "archive": archive,
-        "backendOrder": ["isomage"], "disabledBackends": disabled
+        "backendOrder": ["antares"], "disabledBackends": disabled
     }));
     assert!(read.get("error").is_none(), "{read}");
     assert_eq!(read["writable"], false, "{read}");
@@ -2314,7 +2312,7 @@ fn isomage_backend_reads_and_extracts_dmg_hfs_image() {
     assert_eq!(root_entry["size"], 5, "{read}");
     let props = run(json!({
         "operation": "properties", "archive": archive,
-        "backendOrder": ["isomage"], "disabledBackends": disabled
+        "backendOrder": ["antares"], "disabledBackends": disabled
     }));
     assert_eq!(props["archiveType"], "Apple DMG disk image", "{props}");
     assert_eq!(props["readOnly"], true, "{props}");
@@ -2323,7 +2321,7 @@ fn isomage_backend_reads_and_extracts_dmg_hfs_image() {
     fs::create_dir_all(&destination).unwrap();
     let extracted = run(json!({
         "operation": "extract", "archive": archive,
-        "backendOrder": ["isomage"], "disabledBackends": disabled,
+        "backendOrder": ["antares"], "disabledBackends": disabled,
         "items": [
             {"fullPath": "docs", "isDirectory": true},
             {"fullPath": "big.bin", "isDirectory": false},
@@ -2341,7 +2339,7 @@ fn isomage_backend_reads_and_extracts_dmg_hfs_image() {
 
     let tested = run(json!({
         "operation": "test", "archive": archive,
-        "backendOrder": ["isomage"], "disabledBackends": disabled
+        "backendOrder": ["antares"], "disabledBackends": disabled
     }));
     assert_eq!(tested["ok"], true, "{tested}");
     assert_eq!(tested["testedEntries"], 3, "{tested}");

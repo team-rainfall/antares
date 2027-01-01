@@ -480,6 +480,10 @@
             <translation>資料夾始終置於上方</translation>
         </message>
         <message>
+            <source>main.merge_directory_chains</source>
+            <translation>在樹狀檢視中合併單子資料夾路徑鏈</translation>
+        </message>
+        <message>
             <source>main.show_progress_details</source>
             <translation>顯示解壓縮進度詳情（速度和預計時間）</translation>
         </message>
@@ -987,8 +991,12 @@
             <translation>使用內建讀取器檢視及解壓縮 Electron ASAR 封存檔，支援內嵌檔案、unpacked 檔案和符號連結。</translation>
         </message>
         <message>
+            <source>backend.antares_description</source>
+            <translation>為支援特殊格式自行編寫的後端。</translation>
+        </message>
+        <message>
             <source>backend.isomage_description</source>
-            <translation>使用內建純 Rust 讀取器檢視及解壓縮 ISO 9660、UDF、WIM 和 Apple DMG（UDIF/HFS+）映像。</translation>
+            <translation>使用內建純 Rust 讀取器檢視及解壓縮 ISO 9660、UDF 和 WIM 映像。</translation>
         </message>
         <message>
             <source>backend.libarchive_description</source>
