@@ -1689,6 +1689,18 @@
       ]
     },
     {
+      "name": "ostrya-gvariant",
+      "version": "0.22.0",
+      "license": "MIT",
+      "copyright": "",
+      "homepage": "https://github.com/growler/ostrya",
+      "notice": "",
+      "category": "Rust crate",
+      "licenseTextIds": [
+        "t-e710bb4810f36a85"
+      ]
+    },
+    {
       "name": "password-hash",
       "version": "0.5.0",
       "license": "MIT OR Apache-2.0",

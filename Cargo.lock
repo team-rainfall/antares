@@ -82,7 +82,9 @@ dependencies = [
  "cxx-qt-lib",
  "flate2",
  "libc",
+ "liblzma",
  "md-5",
+ "ostrya-gvariant",
  "pkg-config",
  "rar-rs",
  "roxmltree",
@@ -1237,6 +1239,12 @@ checksum = "071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841"
 dependencies = [
  "autocfg",
 ]
+
+[[package]]
+name = "ostrya-gvariant"
+version = "0.22.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "11e51cd7e731fa676cc94e868ef79962988976769477595f35a042fc51d7a6c6"
 
 [[package]]
 name = "password-hash"

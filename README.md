@@ -12,7 +12,7 @@ Rainfall Antares is a cross-platform desktop archive manager built with a Rust a
 
 ## Build
 
-Building requires Rust 1.95 or newer with Cargo, a C/C++23 compiler, Python 3, `pkg-config`, Qt 6.5 or newer (Qml, Quick, QuickControls2, Svg, Multimedia, and `qmake6`), libarchive, and zlib. Running the tests and editing archives also require `7z`. Viewing Flatpak bundles requires `flatpak` and `ostree` at runtime.
+Building requires Rust 1.97.1 or newer with Cargo, a C/C++23 compiler, Python 3, `pkg-config`, Qt 6.5 or newer (Qml, Quick, QuickControls2, Svg, Multimedia, and `qmake6`), libarchive, and zlib. Running the tests and editing archives also require `7z`. Flatpak bundles are browsed and extracted with the built-in read-only OSTree static-delta reader, without requiring `flatpak` or `ostree` at runtime.
 
 Build the application and run the test suite:
 

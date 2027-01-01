@@ -196,10 +196,6 @@
             <translation>Unknown archive operation.</translation>
         </message>
         <message>
-            <source>archive.flatpak_tools_unavailable</source>
-            <translation>Viewing Flatpak bundles requires the flatpak and ostree tools.</translation>
-        </message>
-        <message>
             <source>archive.flatpak_could_not_be_opened</source>
             <translation>Could not read this Flatpak bundle.</translation>
         </message>
@@ -952,7 +948,7 @@
         </message>
         <message>
             <source>backend.flatpak_description</source>
-            <translation>Browse and extract Flatpak single-file bundles using the installed flatpak and ostree tools.</translation>
+            <translation>Browse and extract Flatpak single-file bundles using the built-in read-only OSTree static-delta reader.</translation>
         </message>
         <message>
             <source>backend.libarchive_description</source>

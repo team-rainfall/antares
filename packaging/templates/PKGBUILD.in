@@ -6,7 +6,6 @@ arch=('x86_64' 'aarch64')
 url='@APP_HOMEPAGE@'
 license=('@APP_LICENSE@')
 depends=('glibc' 'gcc-libs' 'qt6-base' 'qt6-declarative' 'qt6-svg' 'qt6-multimedia' 'libarchive' '7zip' 'desktop-file-utils')
-optdepends=('flatpak: view Flatpak single-file bundles')
 makedepends=('pkgconf' 'rust' 'python')
 build() {
     local cargo_target=${ANTARES_CARGO_TARGET_DIR:-$srcdir/build/cargo}

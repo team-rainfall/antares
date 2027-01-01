@@ -196,10 +196,6 @@
             <translation>無法辨識封存操作。</translation>
         </message>
         <message>
-            <source>archive.flatpak_tools_unavailable</source>
-            <translation>檢視 Flatpak 套件組合需要系統安裝 flatpak 和 ostree 工具。</translation>
-        </message>
-        <message>
             <source>archive.flatpak_could_not_be_opened</source>
             <translation>無法讀取此 Flatpak 套件組合。</translation>
         </message>
@@ -952,7 +948,7 @@
         </message>
         <message>
             <source>backend.flatpak_description</source>
-            <translation>呼叫系統已安裝的 flatpak 和 ostree 工具檢視並解壓縮 Flatpak 單檔套件組合。</translation>
+            <translation>使用內建唯讀 OSTree 靜態增量讀取器檢視並解壓縮 Flatpak 單檔套件組合。</translation>
         </message>
         <message>
             <source>backend.libarchive_description</source>

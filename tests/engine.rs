@@ -1718,3 +1718,225 @@ fn test_archive_verifies_contents_and_reports_corruption() {
         assert_eq!(errors[0]["kind"], "crc", "{disabled:?}: {failed}");
     }
 }
+
+fn flatpak_test_varuint(output: &mut Vec<u8>, mut value: u64) {
+    loop {
+        let byte = (value & 0x7f) as u8;
+        value >>= 7;
+        if value == 0 {
+            output.push(byte);
+            break;
+        }
+        output.push(byte | 0x80);
+    }
+}
+
+fn make_flatpak_bundle() -> Vec<u8> {
+    use ostrya_gvariant::{to_bytes, Type, Value as GValue};
+    let checksum = |data: &[u8]| -> [u8; 32] { Sha256::digest(data).into() };
+    let dict_entry = |key: &str, ty: &str, value: GValue| {
+        GValue::Tuple(vec![
+            GValue::Str(key.to_string()),
+            GValue::variant(Type::parse(ty).unwrap(), value),
+        ])
+    };
+    let big_u32 = |value: u32| GValue::U32(value.swap_bytes());
+
+    let metadata_file = b"[Application]\nname=test\n".to_vec();
+    let hello = b"hello flatpak\n".to_vec();
+    let link_target = b"hello.txt".to_vec();
+    let metadata_checksum = checksum(&metadata_file);
+    let hello_checksum = checksum(&hello);
+    let link_checksum = checksum(&link_target);
+
+    let dirmeta_value = GValue::Tuple(vec![
+        big_u32(0),
+        big_u32(0),
+        big_u32(0o040755),
+        GValue::Array(vec![]),
+    ]);
+    let dirmeta_bytes = to_bytes(
+        &Type::parse("(uuua(ayay))").unwrap(),
+        &dirmeta_value,
+    )
+    .unwrap();
+    let dirmeta_checksum = checksum(&dirmeta_bytes);
+
+    let tree_type = Type::parse("(a(say)a(sayay))").unwrap();
+    let files_tree_value = GValue::Tuple(vec![
+        GValue::Array(vec![
+            GValue::Tuple(vec![
+                GValue::Str("hello.txt".to_string()),
+                GValue::Bytes(hello_checksum.to_vec()),
+            ]),
+            GValue::Tuple(vec![
+                GValue::Str("link".to_string()),
+                GValue::Bytes(link_checksum.to_vec()),
+            ]),
+        ]),
+        GValue::Array(vec![]),
+    ]);
+    let files_tree_bytes = to_bytes(&tree_type, &files_tree_value).unwrap();
+    let files_tree_checksum = checksum(&files_tree_bytes);
+
+    let root_tree_value = GValue::Tuple(vec![
+        GValue::Array(vec![GValue::Tuple(vec![
+            GValue::Str("metadata".to_string()),
+            GValue::Bytes(metadata_checksum.to_vec()),
+        ])]),
+        GValue::Array(vec![GValue::Tuple(vec![
+            GValue::Str("files".to_string()),
+            GValue::Bytes(files_tree_checksum.to_vec()),
+            GValue::Bytes(dirmeta_checksum.to_vec()),
+        ])]),
+    ]);
+    let root_tree_bytes = to_bytes(&tree_type, &root_tree_value).unwrap();
+    let root_tree_checksum = checksum(&root_tree_bytes);
+
+    let objects_spec = vec![
+        (2u8, root_tree_checksum, root_tree_bytes, None),
+        (2u8, files_tree_checksum, files_tree_bytes, None),
+        (3u8, dirmeta_checksum, dirmeta_bytes, None),
+        (1u8, metadata_checksum, metadata_file, Some(0usize)),
+        (1u8, hello_checksum, hello, Some(0usize)),
+        (1u8, link_checksum, link_target, Some(1usize)),
+    ];
+    let modes = GValue::Array(vec![
+        GValue::Tuple(vec![big_u32(0), big_u32(0), big_u32(0o100644)]),
+        GValue::Tuple(vec![big_u32(0), big_u32(0), big_u32(0o120777)]),
+    ]);
+    let xattrs = GValue::Array(vec![GValue::Array(vec![])]);
+    let mut objects = Vec::new();
+    let mut payload = Vec::new();
+    let mut ops = Vec::new();
+    for (object_type, checksum_bytes, data, mode_index) in objects_spec {
+        objects.push(object_type);
+        objects.extend_from_slice(&checksum_bytes);
+        let offset = payload.len();
+        payload.extend_from_slice(&data);
+        ops.push(b'S');
+        if let Some(mode_index) = mode_index {
+            flatpak_test_varuint(&mut ops, mode_index as u64);
+            flatpak_test_varuint(&mut ops, 0);
+            flatpak_test_varuint(&mut ops, data.len() as u64);
+            flatpak_test_varuint(&mut ops, offset as u64);
+        } else {
+            flatpak_test_varuint(&mut ops, data.len() as u64);
+            flatpak_test_varuint(&mut ops, offset as u64);
+        }
+    }
+    let part_value = GValue::Tuple(vec![
+        modes,
+        xattrs,
+        GValue::Bytes(payload),
+        GValue::Bytes(ops),
+    ]);
+    let part_bytes = to_bytes(
+        &Type::parse("(a(uuu)aa(ayay)ayay)").unwrap(),
+        &part_value,
+    )
+    .unwrap();
+    let compressed = liblzma::encode_all(std::io::Cursor::new(part_bytes.as_slice()), 6).unwrap();
+    let part_header = GValue::Tuple(vec![
+        GValue::U32(0),
+        GValue::Bytes(Sha256::digest(&part_bytes).to_vec()),
+        GValue::U64((compressed.len() + 1) as u64),
+        GValue::U64(part_bytes.len() as u64),
+        GValue::Bytes(objects),
+    ]);
+    let commit = GValue::Tuple(vec![
+        GValue::Array(vec![]),
+        GValue::Bytes(vec![]),
+        GValue::Array(vec![]),
+        GValue::Str(String::new()),
+        GValue::Str(String::new()),
+        GValue::U64(0),
+        GValue::Bytes(root_tree_checksum.to_vec()),
+        GValue::Bytes(dirmeta_checksum.to_vec()),
+    ]);
+    let metadata = GValue::Array(vec![
+        dict_entry("flatpak", "u", GValue::U32(0xe5890001)),
+        dict_entry("ref", "s", GValue::Str("app/test/x86_64/master".to_string())),
+        dict_entry("ostree.endianness", "y", GValue::Byte(b'l')),
+        dict_entry(
+            "deltas/no/TEST/0",
+            "(yay)",
+            GValue::Tuple(vec![GValue::Byte(b'x'), GValue::Bytes(compressed)]),
+        ),
+    ]);
+    let superblock = GValue::Tuple(vec![
+        metadata,
+        GValue::U64(0),
+        GValue::Bytes(vec![]),
+        GValue::Bytes(checksum(b"commit").to_vec()),
+        commit,
+        GValue::Bytes(vec![]),
+        GValue::Array(vec![part_header]),
+        GValue::Array(vec![]),
+    ]);
+    to_bytes(
+        &Type::parse("(a{sv}tayay(a{sv}aya(say)sstayay)aya(uayttay)a(yaytt))").unwrap(),
+        &superblock,
+    )
+    .unwrap()
+}
+
+#[test]
+fn flatpak_backend_reads_and_extracts_read_only_bundle() {
+    let fx = Fixture::new();
+    let archive = fx.p("sample.flatpak");
+    fs::write(&archive, make_flatpak_bundle()).unwrap();
+    let disabled = json!([
+        "rust-zip", "rust-tar", "sevenz-turbo", "rar-rs", "pigzpp",
+        "arcmax", "xp3", "appimage", "libarchive", "sevenzip"
+    ]);
+    let read = run(json!({
+        "operation": "read", "archive": archive,
+        "backendOrder": ["flatpak"], "disabledBackends": disabled
+    }));
+    assert!(read.get("error").is_none(), "{read}");
+    assert_eq!(read["writable"], false, "{read}");
+    assert!(has_entry(&read, "metadata"), "{read}");
+    assert!(has_entry(&read, "files"), "{read}");
+    assert!(has_entry(&read, "files/hello.txt"), "{read}");
+    assert!(has_entry(&read, "files/link"), "{read}");
+    let entries = entries(&read);
+    let hello_entry = entries
+        .iter()
+        .find(|entry| entry["fullPath"] == "files/hello.txt")
+        .unwrap();
+    assert_eq!(hello_entry["size"], 14, "{read}");
+    assert_eq!(hello_entry["mode"], "-rw-r--r--", "{read}");
+    let link_entry = entries
+        .iter()
+        .find(|entry| entry["fullPath"] == "files/link")
+        .unwrap();
+    assert_eq!(link_entry["mode"], "lrwxrwxrwx", "{read}");
+    assert_eq!(link_entry["linkTarget"], "hello.txt", "{read}");
+
+    let destination = fx.p("flatpak-out");
+    fs::create_dir_all(&destination).unwrap();
+    let extracted = run(json!({
+        "operation": "extract", "archive": archive,
+        "backendOrder": ["flatpak"], "disabledBackends": disabled,
+        "items": [{"fullPath": "files", "isDirectory": true}],
+        "destination": destination
+    }));
+    assert!(extracted.get("error").is_none(), "{extracted}");
+    assert_eq!(
+        fs::read(Path::new(&destination).join("files/hello.txt")).unwrap(),
+        b"hello flatpak\n"
+    );
+    #[cfg(unix)]
+    assert_eq!(
+        fs::read_link(Path::new(&destination).join("files/link")).unwrap(),
+        Path::new("hello.txt")
+    );
+
+    let tested = run(json!({
+        "operation": "test", "archive": archive,
+        "backendOrder": ["flatpak"], "disabledBackends": disabled
+    }));
+    assert_eq!(tested["ok"], true, "{tested}");
+    assert_eq!(tested["testedEntries"], 2, "{tested}");
+}

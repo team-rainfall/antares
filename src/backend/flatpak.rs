@@ -1,224 +1,546 @@
-//! Flatpak single-file bundles. Flatpak bundles use an OSTree static delta,
-//! so the installed `flatpak` and `ostree` tools are used to import the bundle
-//! into a temporary local repository before listing or extracting its tree.
+//! Read-only Flatpak single-file bundles.
+//!
+//! A Flatpak bundle is an OSTree static-delta superblock stored as a GVariant.
+//! Inline delta parts contain xz-compressed GVariant payloads with the objects
+//! needed for the commit tree. This backend parses those structures directly
+//! in Rust without running `flatpak` or `ostree`.
 use super::*;
-use std::ffi::OsString;
+use ostrya_gvariant::{from_bytes, Type, Value as GValue};
+use std::collections::HashMap;
+use std::io::Read;
 
 pub(super) struct Flatpak;
 
-struct ImportedBundle {
-    _temp: TempDir,
-    repo: PathBuf,
-    ref_name: String,
+const SUPERBLOCK_TYPE: &str =
+    "(a{sv}tayay(a{sv}aya(say)sstayay)aya(uayttay)a(yaytt))";
+const PART_TYPE: &str = "(a(uuu)aa(ayay)ayay)";
+const TREE_TYPE: &str = "(a(say)a(sayay))";
+const DIRMETA_TYPE: &str = "(uuua(ayay))";
+
+fn open_error() -> ArchiveError {
+    ArchiveError::new("archive.flatpak_could_not_be_opened")
 }
 
-fn output_checked(mut command: Command, missing: &str, failure: &str) -> AResult<std::process::Output> {
-    match command.output() {
-        Ok(output) if output.status.success() => Ok(output),
-        Ok(_) => fail(failure),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(ArchiveError::unavailable(missing)),
-        Err(error) => Err(archive_io_error(error)),
+fn bad<T>() -> AResult<T> {
+    Err(open_error())
+}
+
+#[derive(Clone, Copy)]
+struct ContentRef {
+    part: usize,
+    offset: usize,
+    size: usize,
+}
+
+#[derive(Clone)]
+struct FileObject {
+    uid: u32,
+    gid: u32,
+    mode: u32,
+    symlink: Option<String>,
+    content: Option<ContentRef>,
+}
+
+#[derive(Clone, Copy)]
+struct DirMeta {
+    uid: u32,
+    gid: u32,
+    mode: u32,
+}
+
+struct FlatpakArchive {
+    parts: Vec<Vec<u8>>,
+    trees: HashMap<[u8; 32], Vec<u8>>,
+    dir_metas: HashMap<[u8; 32], DirMeta>,
+    files: HashMap<[u8; 32], FileObject>,
+    root_tree: [u8; 32],
+}
+
+enum FlatpakNode {
+    Directory,
+    Symlink(String),
+    File(ContentRef),
+}
+
+struct FlatpakEntry {
+    full_path: String,
+    node: FlatpakNode,
+    uid: u32,
+    gid: u32,
+    mode: u32,
+}
+
+struct ModeEntry {
+    uid: u32,
+    gid: u32,
+    mode: u32,
+}
+
+fn checksum_value(value: &GValue) -> AResult<[u8; 32]> {
+    let bytes = value.as_bytes().ok_or_else(open_error)?;
+    bytes.try_into().map_err(|_| open_error())
+}
+
+fn take_bytes(value: &mut GValue) -> AResult<Vec<u8>> {
+    match value {
+        GValue::Bytes(bytes) => Ok(std::mem::take(bytes)),
+        _ => bad(),
     }
 }
 
-fn repo_arg(repo: &Path) -> OsString {
-    let mut value = OsString::from("--repo=");
-    value.push(repo.as_os_str());
-    value
-}
-
-fn ostree_command(repo: &Path) -> Command {
-    let mut command = Command::new("ostree");
-    command.arg(repo_arg(repo));
-    command
-}
-
-fn import_bundle(path: &str) -> AResult<ImportedBundle> {
-    let temp = TempDir::create_temp("antares-flatpak-")?;
-    let repo = temp.path().join("repo");
-    let mut init = Command::new("ostree");
-    init.arg("init")
-        .arg("--repo")
-        .arg(&repo)
-        .arg("--mode=archive-z2");
-    output_checked(
-        init,
-        "archive.flatpak_tools_unavailable",
-        "archive.flatpak_could_not_be_opened",
-    )?;
-    let mut import = Command::new("flatpak");
-    import
-        .arg("build-import-bundle")
-        .arg("--no-update-summary")
-        .arg("--no-summary-index")
-        .arg(&repo)
-        .arg(path);
-    output_checked(
-        import,
-        "archive.flatpak_tools_unavailable",
-        "archive.flatpak_could_not_be_opened",
-    )?;
-    let mut refs_command = ostree_command(&repo);
-    refs_command.arg("refs");
-    let refs = output_checked(
-        refs_command,
-        "archive.flatpak_tools_unavailable",
-        "archive.flatpak_could_not_be_opened",
-    )?;
-    let ref_name = String::from_utf8_lossy(&refs.stdout)
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .map(str::to_string)
-        .ok_or_else(|| ArchiveError::new("archive.flatpak_could_not_be_opened"))?;
-    Ok(ImportedBundle {
-        _temp: temp,
-        repo,
-        ref_name,
+fn parse_dir_meta(bytes: &[u8]) -> AResult<DirMeta> {
+    let ty = Type::parse(DIRMETA_TYPE).map_err(|_| open_error())?;
+    let value = from_bytes(&ty, bytes).map_err(|_| open_error())?.byteswapped();
+    let fields = value.as_tuple().ok_or_else(open_error)?;
+    if fields.len() != 4 {
+        return bad();
+    }
+    Ok(DirMeta {
+        uid: fields[0].as_u32().ok_or_else(open_error)?,
+        gid: fields[1].as_u32().ok_or_else(open_error)?,
+        mode: fields[2].as_u32().ok_or_else(open_error)?,
     })
 }
 
-fn parse_ostree_line(line: &str) -> Option<Value> {
-    let mut rest = line;
-    let mut fields = [""; 4];
-    for field in &mut fields {
-        rest = rest.trim_start();
-        if rest.is_empty() {
-            return None;
+fn inline_part(metadata: &GValue, index: usize) -> AResult<(u8, &[u8])> {
+    let suffix = format!("/{index}");
+    let entries = metadata.as_array().ok_or_else(open_error)?;
+    for entry in entries {
+        let pair = entry.as_tuple().ok_or_else(open_error)?;
+        if pair.len() != 2 {
+            continue;
         }
-        let end = rest
-            .find(char::is_whitespace)
-            .unwrap_or(rest.len());
-        *field = &rest[..end];
-        rest = &rest[end..];
-    }
-    let mode_field = fields[0];
-    let kind = mode_field.as_bytes().first().copied()? as char;
-    let permissions = u32::from_str_radix(mode_field.get(1..)?, 8).unwrap_or(0);
-    let path_and_target = rest.trim_start();
-    if !path_and_target.starts_with('/') {
-        return None;
-    }
-    let (stored, target) = match path_and_target.split_once(" -> ") {
-        Some((path, target)) => (path, Some(target)),
-        None => (path_and_target, None),
-    };
-    let full_path = normalize(stored);
-    if full_path.is_empty() {
-        return None;
-    }
-    let directory = kind == 'd';
-    let symlink = kind == 'l';
-    let size = fields[3].parse::<i64>().unwrap_or(0);
-    let mut item = describe(&full_path, stored, directory, size, None);
-    let mode = if symlink {
-        mode_string_from_unix(0o120000 | permissions, false)
-    } else {
-        mode_string_from_unix(permissions, directory)
-    };
-    if let Value::Object(ref mut map) = item {
-        map.insert("mode".to_string(), Value::String(mode));
-        map.insert("owner".to_string(), Value::String(fields[1].to_string()));
-        map.insert("group".to_string(), Value::String(fields[2].to_string()));
-        map.insert("method".to_string(), Value::String("OSTree".to_string()));
-        if let Some(target) = target {
-            map.insert("linkTarget".to_string(), Value::String(target.to_string()));
+        let key = pair[0].as_str().ok_or_else(open_error)?;
+        if !key.starts_with("deltas/") || !key.ends_with(&suffix) {
+            continue;
         }
+        let (_, variant) = pair[1].as_variant().ok_or_else(open_error)?;
+        let fields = variant.as_tuple().ok_or_else(open_error)?;
+        if fields.len() != 2 {
+            continue;
+        }
+        let compression = fields[0].as_byte().ok_or_else(open_error)?;
+        let data = fields[1].as_bytes().ok_or_else(open_error)?;
+        return Ok((compression, data));
     }
-    Some(item)
+    bad()
 }
 
-fn cat_file(imported: &ImportedBundle, full_path: &str, output: &str, job: Option<&Job>) -> AResult<()> {
-    let target = Path::new(output);
-    if let Some(parent) = target.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent).map_err(archive_io_error)?;
+fn decompress_part(compression: u8, data: &[u8], job: Option<&Job>) -> AResult<Vec<u8>> {
+    match compression {
+        0 => Ok(data.to_vec()),
+        b'x' => {
+            let mut decoder = liblzma::read::XzDecoder::new(data);
+            let mut output = Vec::new();
+            let mut buffer = [0u8; 64 * 1024];
+            loop {
+                if job.is_some_and(Job::is_cancelled) {
+                    return cancelled();
+                }
+                let count = decoder.read(&mut buffer).map_err(|_| open_error())?;
+                if count == 0 {
+                    break;
+                }
+                output.extend_from_slice(&buffer[..count]);
+            }
+            Ok(output)
         }
+        _ => bad(),
     }
-    let temp = format!("{output}.antares-tmp-{}", unique_token());
-    let mut out = File::create(&temp).map_err(archive_io_error)?;
-    let mut command = ostree_command(&imported.repo);
-    command
-        .arg("cat")
-        .arg(&imported.ref_name)
-        .arg(format!("/{full_path}"))
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let mut child = match command.spawn() {
-        Ok(child) => child,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            let _ = fs::remove_file(&temp);
-            return Err(ArchiveError::unavailable("archive.flatpak_tools_unavailable"));
+}
+
+struct OpReader<'a> {
+    data: &'a [u8],
+    position: usize,
+}
+
+impl<'a> OpReader<'a> {
+    fn new(data: &'a [u8]) -> Self {
+        Self { data, position: 0 }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.position >= self.data.len()
+    }
+
+    fn byte(&mut self) -> AResult<u8> {
+        let value = *self.data.get(self.position).ok_or_else(open_error)?;
+        self.position += 1;
+        Ok(value)
+    }
+
+    fn varuint(&mut self) -> AResult<u64> {
+        let mut value = 0u64;
+        for index in 0..10u32 {
+            let byte = self.byte()?;
+            value |= u64::from(byte & 0x7f) << (index * 7);
+            if byte & 0x80 == 0 {
+                return Ok(value);
+            }
         }
-        Err(error) => {
-            let _ = fs::remove_file(&temp);
-            return Err(archive_io_error(error));
+        bad()
+    }
+
+    fn varuint_usize(&mut self) -> AResult<usize> {
+        usize::try_from(self.varuint()?).map_err(|_| open_error())
+    }
+}
+
+fn payload_slice<'a>(payload: &'a [u8], offset: usize, size: usize) -> AResult<&'a [u8]> {
+    let end = offset.checked_add(size).ok_or_else(open_error)?;
+    payload.get(offset..end).ok_or_else(open_error)
+}
+
+fn execute_part(
+    archive: &mut FlatpakArchive,
+    part_index: usize,
+    objects: &[u8],
+    modes: &[ModeEntry],
+    xattr_count: usize,
+    payload: &[u8],
+    ops: &[u8],
+    job: Option<&Job>,
+) -> AResult<()> {
+    if objects.len() % 33 != 0 {
+        return bad();
+    }
+    let object_count = objects.len() / 33;
+    let mut output_index = 0usize;
+    let mut reader = OpReader::new(ops);
+    while !reader.is_empty() {
+        if job.is_some_and(Job::is_cancelled) {
+            return cancelled();
         }
-    };
-    let mut stdout = match child.stdout.take() {
-        Some(stdout) => stdout,
-        None => {
-            let _ = child.kill();
-            let _ = child.wait();
-            let _ = fs::remove_file(&temp);
-            return fail("archive.flatpak_could_not_be_opened");
+        let opcode = reader.byte()?;
+        if opcode != b'S' || output_index >= object_count {
+            return bad();
         }
-    };
-    let result: AResult<()> = (|| {
-        let mut buffer = [0u8; 64 * 1024];
-        loop {
+        let record = &objects[output_index * 33..(output_index + 1) * 33];
+        let object_type = record[0];
+        let checksum: [u8; 32] = record[1..].try_into().map_err(|_| open_error())?;
+        match object_type {
+            2 | 3 | 4 | 5 | 6 => {
+                let length = reader.varuint_usize()?;
+                let offset = reader.varuint_usize()?;
+                let data = payload_slice(payload, offset, length)?;
+                match object_type {
+                    2 => {
+                        archive.trees.insert(checksum, data.to_vec());
+                    }
+                    3 => {
+                        let meta = parse_dir_meta(data)?;
+                        archive.dir_metas.insert(checksum, meta);
+                    }
+                    _ => {}
+                }
+            }
+            1 => {
+                let mode_offset = reader.varuint_usize()?;
+                let xattr_offset = reader.varuint_usize()?;
+                let content_size = reader.varuint_usize()?;
+                let content_offset = reader.varuint_usize()?;
+                let mode = modes.get(mode_offset).ok_or_else(open_error)?;
+                if xattr_offset >= xattr_count {
+                    return bad();
+                }
+                let data = payload_slice(payload, content_offset, content_size)?;
+                let file_type = mode.mode & 0o170000;
+                let (symlink, content) = if file_type == 0o120000 {
+                    (
+                        Some(String::from_utf8_lossy(data).into_owned()),
+                        None,
+                    )
+                } else if file_type == 0o100000 {
+                    (
+                        None,
+                        Some(ContentRef {
+                            part: part_index,
+                            offset: content_offset,
+                            size: content_size,
+                        }),
+                    )
+                } else {
+                    return bad();
+                };
+                archive.files.insert(
+                    checksum,
+                    FileObject {
+                        uid: mode.uid,
+                        gid: mode.gid,
+                        mode: mode.mode,
+                        symlink,
+                        content,
+                    },
+                );
+            }
+            _ => return bad(),
+        }
+        output_index += 1;
+    }
+    if output_index != object_count {
+        return bad();
+    }
+    Ok(())
+}
+
+impl FlatpakArchive {
+    fn load(path: &str, job: Option<&Job>) -> AResult<Self> {
+        let bytes = fs::read(path).map_err(archive_io_error)?;
+        let super_type = Type::parse(SUPERBLOCK_TYPE).map_err(|_| open_error())?;
+        let superblock = from_bytes(&super_type, &bytes).map_err(|_| open_error())?;
+        let fields = superblock.as_tuple().ok_or_else(open_error)?;
+        if fields.len() != 8 {
+            return bad();
+        }
+        let metadata = &fields[0];
+        if metadata
+            .dict_get("ostree.endianness")
+            .and_then(GValue::as_variant)
+            .and_then(|(_, value)| value.as_byte())
+            == Some(b'B')
+        {
+            return bad();
+        }
+        let commit = fields[4].as_tuple().ok_or_else(open_error)?;
+        if commit.len() != 8 {
+            return bad();
+        }
+        let root_tree = checksum_value(&commit[6])?;
+        let root_dir_meta = checksum_value(&commit[7])?;
+        let fallback = fields[7].as_array().ok_or_else(open_error)?;
+        if !fallback.is_empty() {
+            return bad();
+        }
+        let headers = fields[6].as_array().ok_or_else(open_error)?;
+        struct PartJob<'a> {
+            objects: &'a [u8],
+            compression: u8,
+            inline: &'a [u8],
+        }
+        let mut part_jobs = Vec::with_capacity(headers.len());
+        for (index, header) in headers.iter().enumerate() {
+            let header_fields = header.as_tuple().ok_or_else(open_error)?;
+            if header_fields.len() != 5 || header_fields[0].as_u32() != Some(0) {
+                return bad();
+            }
+            let objects = header_fields[4].as_bytes().ok_or_else(open_error)?;
+            let (compression, inline) = inline_part(metadata, index)?;
+            part_jobs.push(PartJob {
+                objects,
+                compression,
+                inline,
+            });
+        }
+        let mut raw_parts: Vec<Option<AResult<Vec<u8>>>> =
+            (0..part_jobs.len()).map(|_| None).collect();
+        let worker_count = threads().min(part_jobs.len()).max(1);
+        let chunk_size = part_jobs.len().div_ceil(worker_count);
+        std::thread::scope(|scope| {
+            for (chunk_index, output_chunk) in raw_parts.chunks_mut(chunk_size).enumerate() {
+                let start = chunk_index * chunk_size;
+                let jobs_slice = &part_jobs[start..start + output_chunk.len()];
+                scope.spawn(move || {
+                    for (part_job, output) in jobs_slice.iter().zip(output_chunk.iter_mut()) {
+                        *output = Some(decompress_part(
+                            part_job.compression,
+                            part_job.inline,
+                            job,
+                        ));
+                    }
+                });
+            }
+        });
+        let mut archive = Self {
+            parts: Vec::new(),
+            trees: HashMap::new(),
+            dir_metas: HashMap::new(),
+            files: HashMap::new(),
+            root_tree,
+        };
+        for (part_job, raw) in part_jobs.iter().zip(raw_parts) {
             if job.is_some_and(Job::is_cancelled) {
                 return cancelled();
             }
-            let count = stdout.read(&mut buffer).map_err(archive_io_error)?;
-            if count == 0 {
-                break;
+            let raw = raw.ok_or_else(open_error)??;
+            let part_type = Type::parse(PART_TYPE).map_err(|_| open_error())?;
+            let part_value = from_bytes(&part_type, &raw).map_err(|_| open_error())?;
+            let mut part_fields = match part_value {
+                GValue::Tuple(fields) if fields.len() == 4 => fields,
+                _ => return bad(),
+            };
+            let modes_values = part_fields[0]
+                .as_array()
+                .ok_or_else(open_error)?
+                .to_vec();
+            let mut modes = Vec::with_capacity(modes_values.len());
+            for value in modes_values {
+                let components = value.as_tuple().ok_or_else(open_error)?;
+                if components.len() != 3 {
+                    return bad();
+                }
+                modes.push(ModeEntry {
+                    uid: components[0]
+                        .as_u32()
+                        .ok_or_else(open_error)?
+                        .swap_bytes(),
+                    gid: components[1]
+                        .as_u32()
+                        .ok_or_else(open_error)?
+                        .swap_bytes(),
+                    mode: components[2]
+                        .as_u32()
+                        .ok_or_else(open_error)?
+                        .swap_bytes(),
+                });
             }
-            out.write_all(&buffer[..count])
-                .map_err(archive_io_error)?;
-            if let Some(job) = job {
-                job.add_done(count as i64);
+            let xattr_count = part_fields[1]
+                .as_array()
+                .ok_or_else(open_error)?
+                .len();
+            let payload = take_bytes(&mut part_fields[2])?;
+            let ops = part_fields[3].as_bytes().ok_or_else(open_error)?;
+            let part_index = archive.parts.len();
+            execute_part(
+                &mut archive,
+                part_index,
+                part_job.objects,
+                &modes,
+                xattr_count,
+                &payload,
+                ops,
+                job,
+            )?;
+            archive.parts.push(payload);
+        }
+        if !archive.trees.contains_key(&root_tree)
+            || !archive.dir_metas.contains_key(&root_dir_meta)
+        {
+            return bad();
+        }
+        Ok(archive)
+    }
+
+    fn content(&self, content: ContentRef) -> AResult<&[u8]> {
+        let part = self.parts.get(content.part).ok_or_else(open_error)?;
+        payload_slice(part, content.offset, content.size)
+    }
+
+    fn walk_dir(
+        &self,
+        tree_checksum: [u8; 32],
+        prefix: &str,
+        depth: usize,
+        entries: &mut Vec<FlatpakEntry>,
+        job: Option<&Job>,
+    ) -> AResult<()> {
+        if depth > 256 {
+            return bad();
+        }
+        if job.is_some_and(Job::is_cancelled) {
+            return cancelled();
+        }
+        let tree_bytes = self
+            .trees
+            .get(&tree_checksum)
+            .ok_or_else(open_error)?;
+        let tree_type = Type::parse(TREE_TYPE).map_err(|_| open_error())?;
+        let tree = from_bytes(&tree_type, tree_bytes).map_err(|_| open_error())?;
+        let fields = tree.as_tuple().ok_or_else(open_error)?;
+        if fields.len() != 2 {
+            return bad();
+        }
+        let files = fields[0].as_array().ok_or_else(open_error)?;
+        for file in files {
+            let pair = file.as_tuple().ok_or_else(open_error)?;
+            if pair.len() != 2 {
+                continue;
             }
+            let name = pair[0].as_str().ok_or_else(open_error)?;
+            let checksum = checksum_value(&pair[1])?;
+            let object = self.files.get(&checksum).ok_or_else(open_error)?;
+            let full_path = normalize_path(prefix, name);
+            if full_path.is_empty() {
+                continue;
+            }
+            let node = if let Some(target) = &object.symlink {
+                FlatpakNode::Symlink(target.clone())
+            } else if let Some(content) = object.content {
+                FlatpakNode::File(content)
+            } else {
+                return bad();
+            };
+            entries.push(FlatpakEntry {
+                full_path,
+                node,
+                uid: object.uid,
+                gid: object.gid,
+                mode: object.mode,
+            });
+        }
+        let dirs = fields[1].as_array().ok_or_else(open_error)?;
+        for directory in dirs {
+            let triple = directory.as_tuple().ok_or_else(open_error)?;
+            if triple.len() != 3 {
+                continue;
+            }
+            let name = triple[0].as_str().ok_or_else(open_error)?;
+            let child_tree = checksum_value(&triple[1])?;
+            let child_meta_checksum = checksum_value(&triple[2])?;
+            let child_meta = self
+                .dir_metas
+                .get(&child_meta_checksum)
+                .ok_or_else(open_error)?;
+            let full_path = normalize_path(prefix, name);
+            if full_path.is_empty() {
+                continue;
+            }
+            entries.push(FlatpakEntry {
+                full_path: full_path.clone(),
+                node: FlatpakNode::Directory,
+                uid: child_meta.uid,
+                gid: child_meta.gid,
+                mode: child_meta.mode,
+            });
+            self.walk_dir(child_tree, &full_path, depth + 1, entries, job)?;
         }
         Ok(())
-    })();
-    drop(stdout);
-    drop(out);
-    if result.is_err() {
-        let _ = child.kill();
-        let _ = child.wait();
-        let _ = fs::remove_file(&temp);
-        return result;
     }
-    let status = child.wait().map_err(archive_io_error)?;
-    if !status.success() {
-        let _ = fs::remove_file(&temp);
-        return fail("archive.flatpak_could_not_be_opened");
+
+    fn entries(&self, job: Option<&Job>) -> AResult<Vec<FlatpakEntry>> {
+        let mut entries = Vec::new();
+        self.walk_dir(self.root_tree, "", 0, &mut entries, job)?;
+        Ok(entries)
     }
-    fs::rename(&temp, output).map_err(|error| {
-        let _ = fs::remove_file(&temp);
-        ArchiveError::new(error.to_string())
-    })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_ostree_listing_lines() {
-        let dir = parse_ostree_line("d00755 0 0 0 /files/app").unwrap();
-        assert_eq!(dir["fullPath"], "files/app");
-        assert_eq!(dir["isDirectory"], true);
-        assert_eq!(dir["mode"], "drwxr-xr-x");
-        let file = parse_ostree_line("-00644 1000 100 42 /files/app/run me.sh").unwrap();
-        assert_eq!(file["fullPath"], "files/app/run me.sh");
-        assert_eq!(file["size"], 42);
-        assert_eq!(file["owner"], "1000");
-        let link = parse_ostree_line("l00777 0 0 9 /files/bin/tool -> /usr/bin/tool").unwrap();
-        assert_eq!(link["mode"], "lrwxrwxrwx");
-        assert_eq!(link["linkTarget"], "/usr/bin/tool");
+fn normalize_path(prefix: &str, name: &str) -> String {
+    if prefix.is_empty() {
+        normalize(name)
+    } else {
+        normalize(&format!("{prefix}/{name}"))
     }
+}
+
+fn listing_value(entry: &FlatpakEntry) -> Value {
+    let directory = matches!(entry.node, FlatpakNode::Directory);
+    let size = match entry.node {
+        FlatpakNode::File(content) => i64::try_from(content.size).unwrap_or(i64::MAX),
+        _ => 0,
+    };
+    let mut item = describe(&entry.full_path, &entry.full_path, directory, size, None);
+    if let Value::Object(ref mut map) = item {
+        map.insert(
+            "mode".to_string(),
+            Value::String(mode_string_from_unix(entry.mode, directory)),
+        );
+        map.insert("owner".to_string(), Value::String(entry.uid.to_string()));
+        map.insert("group".to_string(), Value::String(entry.gid.to_string()));
+        map.insert("method".to_string(), Value::String("OSTree".to_string()));
+        if let FlatpakNode::Symlink(target) = &entry.node {
+            map.insert("linkTarget".to_string(), Value::String(target.clone()));
+        }
+    }
+    item
 }
 
 impl Backend for Flatpak {
@@ -227,15 +549,11 @@ impl Backend for Flatpak {
     }
 
     fn list(&self, path: &str, _: &str, job: Option<&Job>) -> AResult<Listing> {
-        let imported = import_bundle(path)?;
-        let mut command = ostree_command(&imported.repo);
-        command.arg("ls").arg("-R").arg(&imported.ref_name);
-        let output = output_checked(
-            command,
-            "archive.flatpak_tools_unavailable",
-            "archive.flatpak_could_not_be_opened",
-        )?;
-        let stdout = String::from_utf8_lossy(&output.stdout);
+        let archive = FlatpakArchive::load(path, job)?;
+        let entries = archive.entries(job)?;
+        if entries.is_empty() {
+            return bad();
+        }
         let mut listing = Listing {
             source: path.to_string(),
             type_: "flatpak".to_string(),
@@ -243,17 +561,7 @@ impl Backend for Flatpak {
             method: "OSTree".to_string(),
             ..Default::default()
         };
-        for line in stdout.lines() {
-            if job.is_some_and(Job::is_cancelled) {
-                return cancelled();
-            }
-            if let Some(item) = parse_ostree_line(line) {
-                listing.entries.push(item);
-            }
-        }
-        if listing.entries.is_empty() {
-            return fail("archive.flatpak_could_not_be_opened");
-        }
+        listing.entries = entries.iter().map(listing_value).collect();
         Ok(listing)
     }
 
@@ -265,91 +573,82 @@ impl Backend for Flatpak {
         _: &str,
         job: Option<&Job>,
     ) -> AResult<()> {
-        let imported = import_bundle(&listing.source)?;
+        let archive = FlatpakArchive::load(&listing.source, job)?;
+        let entries = archive.entries(job)?;
         let mut selection = Selection::new(items);
-        let mut selected = Vec::new();
-        for entry in &listing.entries {
+        for entry in &entries {
             if job.is_some_and(Job::is_cancelled) {
                 return cancelled();
             }
-            let path = str_field(entry, "fullPath");
-            if path.is_empty() || !selection.mark(&path) {
+            if !selection.mark(&entry.full_path) {
                 continue;
             }
-            selected.push((
-                path,
-                item_is_dir(entry),
-                str_field(entry, "mode").starts_with('l'),
-            ));
+            let output = target_path(destination, &entry.full_path)?;
+            match &entry.node {
+                FlatpakNode::Directory => {
+                    fs::create_dir_all(&output).map_err(archive_io_error)?;
+                }
+                FlatpakNode::Symlink(target) => {
+                    if let Some(parent) = Path::new(&output).parent() {
+                        if !parent.as_os_str().is_empty() {
+                            fs::create_dir_all(parent).map_err(archive_io_error)?;
+                        }
+                    }
+                    #[cfg(unix)]
+                    {
+                        if fs::symlink_metadata(&output).is_ok() {
+                            let _ = fs::remove_file(&output);
+                        }
+                        std::os::unix::fs::symlink(target, &output).map_err(archive_io_error)?;
+                    }
+                    #[cfg(not(unix))]
+                    {
+                        let _ = target;
+                        return fail("archive.this_archive_item_is_not_a_regular_file");
+                    }
+                }
+                FlatpakNode::File(content) => {
+                    if let Some(job) = job {
+                        job.set_label(&entry.full_path);
+                    }
+                    let data = archive.content(*content)?;
+                    write_file(&output, |inner| {
+                        let mut offset = 0usize;
+                        while offset < data.len() {
+                            if job.is_some_and(Job::is_cancelled) {
+                                return cancelled();
+                            }
+                            let end = (offset + 64 * 1024).min(data.len());
+                            inner
+                                .write_all(&data[offset..end])
+                                .map_err(archive_io_error)?;
+                            if let Some(job) = job {
+                                job.add_done((end - offset) as i64);
+                            }
+                            offset = end;
+                        }
+                        Ok(())
+                    })?;
+                }
+            }
         }
         if !selection.complete() {
             return fail("archive.the_selected_archive_item_could_not_be_found");
         }
-        if selected.len() == 1 && !selected[0].1 && !selected[0].2 {
-            let (path, _, _) = &selected[0];
-            if let Some(job) = job {
-                job.set_label(path);
-            }
-            return cat_file(
-                &imported,
-                path,
-                &target_path(destination, path)?,
-                job,
-            );
-        }
-        let checkout = TempDir::create_temp("antares-flatpak-tree-")?;
-        let tree = checkout.path().join("tree");
-        let mut command = ostree_command(&imported.repo);
-        command
-            .arg("checkout")
-            .arg("--user-mode")
-            .arg("--force-copy")
-            .arg(&imported.ref_name)
-            .arg(&tree);
-        output_checked(
-            command,
-            "archive.flatpak_tools_unavailable",
-            "archive.flatpak_could_not_be_opened",
-        )?;
-        for (path, directory, symlink) in selected {
-            if job.is_some_and(Job::is_cancelled) {
-                return cancelled();
-            }
-            let output = target_path(destination, &path)?;
-            let source = tree.join(&path);
-            if directory {
-                fs::create_dir_all(&output).map_err(archive_io_error)?;
-            } else if symlink {
-                let link = fs::read_link(&source).map_err(archive_io_error)?;
-                if let Some(parent) = Path::new(&output).parent() {
-                    if !parent.as_os_str().is_empty() {
-                        fs::create_dir_all(parent).map_err(archive_io_error)?;
-                    }
-                }
-                #[cfg(unix)]
-                {
-                    if fs::symlink_metadata(&output).is_ok() {
-                        let _ = fs::remove_file(&output);
-                    }
-                    std::os::unix::fs::symlink(&link, &output).map_err(archive_io_error)?;
-                }
-                #[cfg(not(unix))]
-                {
-                    let _ = link;
-                    return fail("archive.this_archive_item_is_not_a_regular_file");
-                }
-            } else {
-                if let Some(job) = job {
-                    job.set_label(&path);
-                }
-                write_file(&output, |inner| {
-                    let mut input = File::open(&source).map_err(archive_io_error)?;
-                    std::io::copy(&mut input, &mut JobWriter { inner, job })
-                        .map_err(archive_io_error)?;
-                    Ok(())
-                })?;
-            }
-        }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_varuint64() {
+        let mut reader = OpReader::new(&[0xac, 0x02, 0x00]);
+        assert_eq!(reader.varuint().unwrap(), 300);
+        assert_eq!(reader.varuint().unwrap(), 0);
+        assert!(reader.is_empty());
+        assert!(OpReader::new(&[0x80]).varuint().is_err());
     }
 }

@@ -196,10 +196,6 @@
             <translation>无法识别归档操作。</translation>
         </message>
         <message>
-            <source>archive.flatpak_tools_unavailable</source>
-            <translation>查看 Flatpak 捆绑包需要系统安装 flatpak 和 ostree 工具。</translation>
-        </message>
-        <message>
             <source>archive.flatpak_could_not_be_opened</source>
             <translation>无法读取此 Flatpak 捆绑包。</translation>
         </message>
@@ -952,7 +948,7 @@
         </message>
         <message>
             <source>backend.flatpak_description</source>
-            <translation>调用系统已安装的 flatpak 和 ostree 工具查看并解压 Flatpak 单文件捆绑包。</translation>
+            <translation>使用内置只读 OSTree 静态增量读取器浏览并解压 Flatpak 单文件捆绑包。</translation>
         </message>
         <message>
             <source>backend.libarchive_description</source>
