@@ -706,6 +706,8 @@ fn crc_error_access_option_works_across_zip_backends() {
         "xp3",
         "appimage",
         "flatpak",
+        "asar",
+        "isomage",
         "libarchive",
         "sevenzip",
     ];
@@ -772,6 +774,8 @@ fn crc_error_access_option_works_for_pigzpp_gzip_streams() {
         "xp3",
         "appimage",
         "flatpak",
+        "asar",
+        "isomage",
         "libarchive",
         "sevenzip",
     ];
@@ -1888,7 +1892,7 @@ fn flatpak_backend_reads_and_extracts_read_only_bundle() {
     fs::write(&archive, make_flatpak_bundle()).unwrap();
     let disabled = json!([
         "rust-zip", "rust-tar", "sevenz-turbo", "rar-rs", "pigzpp",
-        "arcmax", "xp3", "appimage", "libarchive", "sevenzip"
+        "arcmax", "xp3", "appimage", "asar", "isomage", "libarchive", "sevenzip"
     ]);
     let read = run(json!({
         "operation": "read", "archive": archive,
@@ -1939,4 +1943,220 @@ fn flatpak_backend_reads_and_extracts_read_only_bundle() {
     }));
     assert_eq!(tested["ok"], true, "{tested}");
     assert_eq!(tested["testedEntries"], 2, "{tested}");
+}
+
+fn build_test_asar() -> Vec<u8> {
+    let header = json!({
+        "files": {
+            "dir": { "files": {
+                "nested.txt": { "size": 6, "offset": "21" }
+            } },
+            "hello.txt": { "size": 11, "offset": "0" },
+            "link.txt": { "link": "hello.txt" },
+            "run.sh": { "size": 10, "offset": "11", "executable": true },
+            "unpacked.bin": { "size": 7, "unpacked": true }
+        }
+    });
+    let json_bytes = serde_json::to_vec(&header).unwrap();
+    let padded = (json_bytes.len() + 3) & !3;
+    let mut output = Vec::new();
+    output.extend_from_slice(&4u32.to_le_bytes());
+    output.extend_from_slice(&((padded as u32) + 8).to_le_bytes());
+    output.extend_from_slice(&((padded as u32) + 4).to_le_bytes());
+    output.extend_from_slice(&(json_bytes.len() as u32).to_le_bytes());
+    output.extend_from_slice(&json_bytes);
+    output.resize(16 + padded, 0);
+    output.extend_from_slice(b"hello asar\n");
+    output.extend_from_slice(b"#!/bin/sh\n");
+    output.extend_from_slice(b"nested");
+    output
+}
+
+#[test]
+fn asar_backend_reads_and_extracts_entries() {
+    let fx = Fixture::new();
+    let archive = fx.p("app.asar");
+    fs::write(&archive, build_test_asar()).unwrap();
+    let unpacked_dir = format!("{archive}.unpacked");
+    fs::create_dir_all(&unpacked_dir).unwrap();
+    fs::write(format!("{unpacked_dir}/unpacked.bin"), b"extdata").unwrap();
+    let backend = json!({
+        "backendOrder": ["asar"],
+        "disabledBackends": [
+            "rust-zip", "rust-tar", "sevenz-turbo", "rar-rs", "pigzpp",
+            "arcmax", "xp3", "appimage", "flatpak", "isomage", "libarchive", "sevenzip"
+        ]
+    });
+    let mut read_request = backend.clone();
+    read_request["operation"] = json!("read");
+    read_request["archive"] = json!(archive);
+    let read = run(read_request);
+    assert!(read.get("error").is_none(), "{read}");
+    assert_eq!(read["writable"], false, "{read}");
+    assert!(has_entry(&read, "dir/nested.txt"), "{read}");
+    assert!(has_entry(&read, "hello.txt"), "{read}");
+    assert!(has_entry(&read, "link.txt"), "{read}");
+    assert!(has_entry(&read, "run.sh"), "{read}");
+    assert!(has_entry(&read, "unpacked.bin"), "{read}");
+    let all = entries(&read);
+    let run_entry = all.iter().find(|entry| entry["fullPath"] == "run.sh").unwrap();
+    assert_eq!(run_entry["mode"], "-rwxr-xr-x", "{read}");
+    let link_entry = all.iter().find(|entry| entry["fullPath"] == "link.txt").unwrap();
+    assert_eq!(link_entry["mode"], "lrwxrwxrwx", "{read}");
+    assert_eq!(link_entry["linkTarget"], "hello.txt", "{read}");
+
+    let destination = fx.p("asar-out");
+    fs::create_dir_all(&destination).unwrap();
+    let extracted = run(json!({
+        "operation": "extract", "archive": archive,
+        "backendOrder": ["asar"],
+        "disabledBackends": [
+            "rust-zip", "rust-tar", "sevenz-turbo", "rar-rs", "pigzpp",
+            "arcmax", "xp3", "appimage", "flatpak", "isomage", "libarchive", "sevenzip"
+        ],
+        "items": [
+            {"fullPath": "dir", "isDirectory": true},
+            {"fullPath": "hello.txt", "isDirectory": false},
+            {"fullPath": "run.sh", "isDirectory": false},
+            {"fullPath": "unpacked.bin", "isDirectory": false}
+        ],
+        "destination": destination
+    }));
+    assert!(extracted.get("error").is_none(), "{extracted}");
+    assert_eq!(fs::read(Path::new(&destination).join("dir/nested.txt")).unwrap(), b"nested");
+    assert_eq!(fs::read(Path::new(&destination).join("hello.txt")).unwrap(), b"hello asar\n");
+    assert_eq!(fs::read(Path::new(&destination).join("run.sh")).unwrap(), b"#!/bin/sh\n");
+    assert_eq!(fs::read(Path::new(&destination).join("unpacked.bin")).unwrap(), b"extdata");
+
+    let props = run(json!({
+        "operation": "properties", "archive": archive,
+        "backendOrder": ["asar"],
+        "disabledBackends": [
+            "rust-zip", "rust-tar", "sevenz-turbo", "rar-rs", "pigzpp",
+            "arcmax", "xp3", "appimage", "flatpak", "isomage", "libarchive", "sevenzip"
+        ]
+    }));
+    assert_eq!(props["archiveType"], "ASAR archive", "{props}");
+    assert_eq!(props["readOnly"], true, "{props}");
+}
+
+fn build_test_iso() -> Vec<u8> {
+    const S: usize = 2048;
+    let mut img = vec![0u8; S * 20];
+    let pvd = 16 * S;
+    img[pvd] = 1;
+    img[pvd + 1..pvd + 6].copy_from_slice(b"CD001");
+    img[pvd + 6] = 1;
+    let root_off = pvd + 156;
+    img[root_off] = 34;
+    img[root_off + 2..root_off + 6].copy_from_slice(&18u32.to_le_bytes());
+    img[root_off + 6..root_off + 10].copy_from_slice(&18u32.to_be_bytes());
+    img[root_off + 10..root_off + 14].copy_from_slice(&(S as u32).to_le_bytes());
+    img[root_off + 14..root_off + 18].copy_from_slice(&(S as u32).to_be_bytes());
+    img[root_off + 25] = 0x02;
+    img[root_off + 32] = 1;
+    img[root_off + 33] = 0;
+    let vdst = 17 * S;
+    img[vdst] = 255;
+    img[vdst + 1..vdst + 6].copy_from_slice(b"CD001");
+    let dir = 18 * S;
+    for (index, name) in [(0usize, 0u8), (1, 1)] {
+        let offset = dir + index * 34;
+        img[offset] = 34;
+        img[offset + 2..offset + 6].copy_from_slice(&18u32.to_le_bytes());
+        img[offset + 6..offset + 10].copy_from_slice(&18u32.to_be_bytes());
+        img[offset + 10..offset + 14].copy_from_slice(&(S as u32).to_le_bytes());
+        img[offset + 14..offset + 18].copy_from_slice(&(S as u32).to_be_bytes());
+        img[offset + 25] = 0x02;
+        img[offset + 32] = 1;
+        img[offset + 33] = name;
+    }
+    let entry = dir + 68;
+    let name = b"HELLO.TXT;1";
+    img[entry] = (33 + name.len()) as u8;
+    img[entry + 2..entry + 6].copy_from_slice(&19u32.to_le_bytes());
+    img[entry + 6..entry + 10].copy_from_slice(&19u32.to_be_bytes());
+    img[entry + 10..entry + 14].copy_from_slice(&11u32.to_le_bytes());
+    img[entry + 14..entry + 18].copy_from_slice(&11u32.to_be_bytes());
+    img[entry + 25] = 0;
+    img[entry + 32] = name.len() as u8;
+    img[entry + 33..entry + 33 + name.len()].copy_from_slice(name);
+    img[19 * S..19 * S + 11].copy_from_slice(b"Hello World");
+    img
+}
+
+fn build_test_wim() -> Vec<u8> {
+    let xml = "<WIM><IMAGE INDEX=\"1\"><NAME>Windows Test</NAME><TOTALBYTES>12345</TOTALBYTES></IMAGE></WIM>";
+    let mut xml_bytes = Vec::new();
+    xml_bytes.extend_from_slice(&0xFEFFu16.to_le_bytes());
+    for unit in xml.encode_utf16() {
+        xml_bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    let mut header = vec![0u8; 208];
+    header[0..8].copy_from_slice(b"MSWIM\0\0\0");
+    header[8..12].copy_from_slice(&208u32.to_le_bytes());
+    header[12..16].copy_from_slice(&0x0001_0900u32.to_le_bytes());
+    header[20..24].copy_from_slice(&32768u32.to_le_bytes());
+    header[40..42].copy_from_slice(&1u16.to_le_bytes());
+    header[42..44].copy_from_slice(&1u16.to_le_bytes());
+    header[44..48].copy_from_slice(&1u32.to_le_bytes());
+    let xml_len = xml_bytes.len() as u64;
+    header[72..80].copy_from_slice(&xml_len.to_le_bytes());
+    header[80..88].copy_from_slice(&208u64.to_le_bytes());
+    header[88..96].copy_from_slice(&xml_len.to_le_bytes());
+    header.extend_from_slice(&xml_bytes);
+    header
+}
+
+#[test]
+fn isomage_backend_reads_iso_and_wim_images() {
+    let fx = Fixture::new();
+    let iso = fx.p("disc.iso");
+    fs::write(&iso, build_test_iso()).unwrap();
+    let disabled = json!([
+        "rust-zip", "rust-tar", "sevenz-turbo", "rar-rs", "pigzpp",
+        "arcmax", "xp3", "appimage", "flatpak", "asar", "libarchive", "sevenzip"
+    ]);
+    let read = run(json!({
+        "operation": "read", "archive": iso,
+        "backendOrder": ["isomage"], "disabledBackends": disabled
+    }));
+    assert!(read.get("error").is_none(), "{read}");
+    assert_eq!(read["writable"], false, "{read}");
+    assert!(has_entry(&read, "HELLO.TXT"), "{read}");
+    let props = run(json!({
+        "operation": "properties", "archive": iso,
+        "backendOrder": ["isomage"], "disabledBackends": disabled
+    }));
+    assert_eq!(props["archiveType"], "ISO 9660 image", "{props}");
+    let destination = fx.p("iso-out");
+    fs::create_dir_all(&destination).unwrap();
+    let extracted = run(json!({
+        "operation": "extract", "archive": iso,
+        "backendOrder": ["isomage"], "disabledBackends": disabled,
+        "items": [{"fullPath": "HELLO.TXT", "isDirectory": false}],
+        "destination": destination
+    }));
+    assert!(extracted.get("error").is_none(), "{extracted}");
+    assert_eq!(fs::read(Path::new(&destination).join("HELLO.TXT")).unwrap(), b"Hello World");
+    let tested = run(json!({
+        "operation": "test", "archive": iso,
+        "backendOrder": ["isomage"], "disabledBackends": disabled
+    }));
+    assert_eq!(tested["ok"], true, "{tested}");
+
+    let wim = fx.p("install.wim");
+    fs::write(&wim, build_test_wim()).unwrap();
+    let read = run(json!({
+        "operation": "read", "archive": wim,
+        "backendOrder": ["isomage"], "disabledBackends": disabled
+    }));
+    assert!(read.get("error").is_none(), "{read}");
+    assert_eq!(read["writable"], false, "{read}");
+    assert!(has_entry(&read, "Windows Test"), "{read}");
+    let props = run(json!({
+        "operation": "properties", "archive": wim,
+        "backendOrder": ["isomage"], "disabledBackends": disabled
+    }));
+    assert_eq!(props["archiveType"], "WIM image", "{props}");
 }

@@ -834,7 +834,7 @@ fn list_archive(path: &str, password: &str, job: Option<&Job>) -> AResult<Listin
     }
     let mut errors: Vec<ArchiveError> = Vec::new();
     for kind in backends {
-        if !kind.driver().accepts(header, multipart) {
+        if !kind.driver().accepts_file(path, header, multipart) {
             continue;
         }
         match kind.driver().list(path, password, job) {
@@ -1854,6 +1854,7 @@ fn archive_type_description(listing: &Listing) -> String {
                 "appimage" => "AppImage".to_string(),
                 "squashfs" => "SquashFS image".to_string(),
                 "flatpak" => "Flatpak bundle".to_string(),
+                "asar" => "ASAR archive".to_string(),
                 "cab" => "Cabinet archive".to_string(),
                 "cpio" => "CPIO archive".to_string(),
                 "ar" => "AR archive".to_string(),
@@ -2359,6 +2360,8 @@ mod tests {
                 BackendKind::Xp3,
                 BackendKind::AppImage,
                 BackendKind::Flatpak,
+                BackendKind::Asar,
+                BackendKind::Isomage,
                 BackendKind::LibArchive,
                 BackendKind::SevenZip,
             ]

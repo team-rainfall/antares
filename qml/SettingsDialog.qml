@@ -41,7 +41,7 @@ Dialog {
         crcBox.checked = allowCrc;
         slashBox.checked = trailingSlash;
         scaleSlider.value = scaleValue > 0 ? scaleValue : 1.0;
-        backendOrder = Array.isArray(order) ? order.slice() : ["rust-zip", "rust-tar", "sevenz-turbo", "rar-rs", "pigzpp", "arcmax", "xp3", "appimage", "flatpak", "libarchive", "sevenzip"];
+        backendOrder = Array.isArray(order) ? order.slice() : ["rust-zip", "rust-tar", "sevenz-turbo", "rar-rs", "pigzpp", "arcmax", "xp3", "appimage", "flatpak", "asar", "isomage", "libarchive", "sevenzip"];
         disabledBackends = Array.isArray(disabled) ? disabled.slice() : [];
         previewLimitBox.checked = previewLimit;
         previewLimitSpin.value = Math.max(1, Math.min(1024, Math.round(Number(previewLimitMb) || 32)));
@@ -51,7 +51,7 @@ Dialog {
     }
     readonly property var backendNames: ({
         "rust-zip": "zip-rs", "rust-tar": "flate2", "sevenz-turbo": "sevenz-turbo",
-        "rar-rs": "rar-rs", "pigzpp": "pigzpp", "arcmax": "arcmax", "xp3": "xp3-tool", "appimage": "AppImage", "flatpak": "Flatpak", "libarchive": "libarchive", "sevenzip": "7-Zip"
+        "rar-rs": "rar-rs", "pigzpp": "pigzpp", "arcmax": "arcmax", "xp3": "xp3-tool", "appimage": "AppImage", "flatpak": "Flatpak", "asar": "ASAR", "isomage": "isomage", "libarchive": "libarchive", "sevenzip": "7-Zip"
     })
     function backendDescription(id) {
         return I18n.t("backend." + id.replace(/-/g, "_") + "_description");

@@ -50,9 +50,9 @@ ApplicationWindow {
     property var treeExpanded: ({})
     property bool showProgressDetails: true
     property bool foldersFirst: true
-    property var backendOrder: ["rust-zip", "rust-tar", "sevenz-turbo", "rar-rs", "pigzpp", "arcmax", "xp3", "appimage", "flatpak", "libarchive", "sevenzip"]
+    property var backendOrder: ["rust-zip", "rust-tar", "sevenz-turbo", "rar-rs", "pigzpp", "arcmax", "xp3", "appimage", "flatpak", "asar", "isomage", "libarchive", "sevenzip"]
     property var disabledBackends: []
-    readonly property var allBackends: ["rust-zip", "rust-tar", "sevenz-turbo", "rar-rs", "pigzpp", "arcmax", "xp3", "appimage", "flatpak", "libarchive", "sevenzip"]
+    readonly property var allBackends: ["rust-zip", "rust-tar", "sevenz-turbo", "rar-rs", "pigzpp", "arcmax", "xp3", "appimage", "flatpak", "asar", "isomage", "libarchive", "sevenzip"]
     readonly property var legacyBackendOrder: ["libarchive", "sevenzip", "rust-zip", "rust-tar"]
     property real tableWheelAccumulator: 0
     readonly property real minimumTableScale: 0.75
@@ -79,7 +79,7 @@ ApplicationWindow {
         property bool previewSizeLimitEnabled: true
         property int previewSizeLimitMb: 32
         property bool previewVideos: true
-        property string backendOrder: '["rust-zip","rust-tar","sevenz-turbo","rar-rs","pigzpp","arcmax","xp3","appimage","flatpak","libarchive","sevenzip"]'
+        property string backendOrder: '["rust-zip","rust-tar","sevenz-turbo","rar-rs","pigzpp","arcmax","xp3","appimage","flatpak","asar","isomage","libarchive","sevenzip"]'
         property string disabledBackends: "[]"
     }
     Settings {
@@ -184,7 +184,7 @@ ApplicationWindow {
                 || result.join(",") === "rust-zip,rust-tar,sevenz-turbo,pigzpp,libarchive,sevenzip")
             return allBackends.slice();
         // Add new specialized readers without reordering existing preferences.
-        for (var id of ["rar-rs", "arcmax", "xp3", "appimage", "flatpak"]) {
+        for (var id of ["rar-rs", "arcmax", "xp3", "appimage", "flatpak", "asar", "isomage"]) {
             if (result.indexOf(id) >= 0) continue;
             var firstGeneric = result.findIndex(function(id) { return id === "libarchive" || id === "sevenzip"; });
             if (firstGeneric >= 0) result.splice(firstGeneric, 0, id);
@@ -1736,7 +1736,7 @@ ApplicationWindow {
     }
     BenchmarkDialog {
         id: benchmarkDialog
-        backends: root.allBackends.filter(function(id) { return id !== "appimage" && id !== "flatpak"; })
+        backends: root.allBackends.filter(function(id) { return id !== "appimage" && id !== "flatpak" && id !== "asar" && id !== "isomage"; })
         names: settingsDialog.backendNames
         onRequested: function(request) {
             root.doRequest("benchmark", request, function(response) {

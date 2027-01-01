@@ -13,6 +13,8 @@ pub(super) enum BackendKind {
     Xp3,
     AppImage,
     Flatpak,
+    Asar,
+    Isomage,
 }
 
 impl Default for BackendKind {
@@ -22,7 +24,7 @@ impl Default for BackendKind {
 }
 
 impl BackendKind {
-    pub(super) const ALL: [BackendKind; 11] = [
+    pub(super) const ALL: [BackendKind; 13] = [
         BackendKind::RustZip,
         BackendKind::RustTar,
         BackendKind::SevenTurbo,
@@ -32,6 +34,8 @@ impl BackendKind {
         BackendKind::Xp3,
         BackendKind::AppImage,
         BackendKind::Flatpak,
+        BackendKind::Asar,
+        BackendKind::Isomage,
         BackendKind::LibArchive,
         BackendKind::SevenZip,
     ];
@@ -45,6 +49,8 @@ impl BackendKind {
             "xp3" | "xp3-tool" | "xp3-rs" => Some(Self::Xp3),
             "appimage" | "squashfs" => Some(Self::AppImage),
             "flatpak" => Some(Self::Flatpak),
+            "asar" | "electron-asar" | "electron_asar" => Some(Self::Asar),
+            "isomage" | "iso" | "wim" => Some(Self::Isomage),
             "libarchive" => Some(BackendKind::LibArchive),
             "sevenzip" | "7z" | "7zip" => Some(BackendKind::SevenZip),
             "rust-zip" | "rust_zip" | "rustzip" => Some(BackendKind::RustZip),
@@ -59,7 +65,9 @@ impl BackendKind {
 }
 
 mod arc;
+mod asar;
 mod flatpak;
+mod isomage;
 mod native;
 mod pigzpp;
 mod rar;
@@ -95,6 +103,9 @@ pub(super) trait Backend: Sync {
     fn accepts(&self, _header: &[u8], _multipart: bool) -> bool {
         true
     }
+    fn accepts_file(&self, _path: &str, header: &[u8], multipart: bool) -> bool {
+        self.accepts(header, multipart)
+    }
     fn list(&self, path: &str, password: &str, job: Option<&Job>) -> AResult<Listing>;
     fn verify_encrypted(&self, listing: &Listing, entry: &Value, password: &str) -> AResult<()> {
         sevenzip::verify_encrypted(listing, entry, password)
@@ -126,6 +137,8 @@ impl BackendKind {
             Self::Xp3 => &xp3::Xp3,
             Self::AppImage => &squashfs::AppImage,
             Self::Flatpak => &flatpak::Flatpak,
+            Self::Asar => &asar::Asar,
+            Self::Isomage => &isomage::Isomage,
         }
     }
 }

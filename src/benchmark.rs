@@ -28,6 +28,8 @@ fn name(kind: BackendKind) -> &'static str {
         Xp3 => "xp3",
         AppImage => "appimage",
         Flatpak => "flatpak",
+        Asar => "asar",
+        Isomage => "isomage",
         SevenTurbo => "sevenz-turbo",
         LibArchive => "libarchive",
         SevenZip => "7-Zip",

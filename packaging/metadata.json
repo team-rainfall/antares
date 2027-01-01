@@ -17,5 +17,5 @@
   "homepage": "https://github.com/team-rainfall/antares",
   "bugtracker": "https://github.com/team-rainfall/antares/issues",
   "releaseDate": "2026-12-26",
-  "keywords": ["archive", "zip", "7z", "rar", "arc", "xp3", "tar", "extract", "compress"]
+  "keywords": ["archive", "zip", "7z", "rar", "arc", "xp3", "asar", "iso", "wim", "tar", "extract", "compress"]
 }

@@ -81,6 +81,7 @@ dependencies = [
  "cxx-qt-build",
  "cxx-qt-lib",
  "flate2",
+ "isomage",
  "libc",
  "liblzma",
  "md-5",
@@ -1071,6 +1072,12 @@ checksum = "3a580c13f0ffc335ef42dd3f6b1a41b726051c5e1656d9a3aa6fddb3c5dfbbf9"
 dependencies = [
  "hybrid-array",
 ]
+
+[[package]]
+name = "isomage"
+version = "2.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "78e76f0ebdb7f589dafb6f6deb9dd4c341b108272af52a97185ba80510527fce"
 
 [[package]]
 name = "itoa"

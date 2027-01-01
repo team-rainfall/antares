@@ -186,7 +186,7 @@ impl Default for AppRust {
             allow_crc_errors: false,
             trailing_slash_directories: true,
             preview_size_limit_bytes: 32 * 1024 * 1024,
-            backend_order: QString::from(r#"["rust-zip","rust-tar","sevenz-turbo","rar-rs","pigzpp","arcmax","xp3","appimage","flatpak","libarchive","sevenzip"]"#),
+            backend_order: QString::from(r#"["rust-zip","rust-tar","sevenz-turbo","rar-rs","pigzpp","arcmax","xp3","appimage","flatpak","asar","isomage","libarchive","sevenzip"]"#),
             disabled_backends: QString::from("[]"),
             progress_token: String::new(),
             progress_counter: 0,
@@ -300,6 +300,10 @@ fn mime_type_for(path: &str) -> &'static str {
         "xp3" => "application/x-xp3",
         "appimage" => "application/vnd.appimage",
         "flatpak" => "application/vnd.flatpak",
+        "asar" => "application/x-asar",
+        "iso" => "application/vnd.efi.iso",
+        "udf" => "application/vnd.efi.iso",
+        "wim" => "application/x-ms-wim",
         "tar" => "application/x-tar",
         "gz" | "tgz" => "application/gzip",
         "bz2" | "tbz2" => "application/x-bzip2",
@@ -307,7 +311,6 @@ fn mime_type_for(path: &str) -> &'static str {
         "zst" | "tzst" => "application/zstd",
         "lzma" => "application/x-lzma",
         "lz4" => "application/x-lz4",
-        "iso" => "application/vnd.efi.iso",
         _ => {
             if lower.ends_with(".tar.gz") || lower.ends_with(".tar.bz2") || lower.ends_with(".tar.xz") || lower.ends_with(".tar.zst") {
                 "application/x-compressed-tar"
@@ -344,7 +347,7 @@ impl ffi::App {
         };
         let order = normalize(
             &order_json.to_string(),
-            json!(["rust-zip", "rust-tar", "sevenz-turbo", "rar-rs", "pigzpp", "arcmax", "xp3", "appimage", "flatpak", "libarchive", "sevenzip"]),
+            json!(["rust-zip", "rust-tar", "sevenz-turbo", "rar-rs", "pigzpp", "arcmax", "xp3", "appimage", "flatpak", "asar", "isomage", "libarchive", "sevenzip"]),
         );
         let disabled = normalize(&disabled_json.to_string(), json!([]));
         let mut state = self.as_mut().rust_mut();
@@ -502,7 +505,7 @@ impl ffi::App {
         let order = serde_json::from_str::<Value>(&self.backend_order.to_string())
             .ok()
             .filter(Value::is_array)
-            .unwrap_or_else(|| json!(["rust-zip", "rust-tar", "sevenz-turbo", "rar-rs", "pigzpp", "arcmax", "xp3", "appimage", "flatpak", "libarchive", "sevenzip"]));
+            .unwrap_or_else(|| json!(["rust-zip", "rust-tar", "sevenz-turbo", "rar-rs", "pigzpp", "arcmax", "xp3", "appimage", "flatpak", "asar", "isomage", "libarchive", "sevenzip"]));
         let disabled = serde_json::from_str::<Value>(&self.disabled_backends.to_string())
             .ok()
             .filter(Value::is_array)

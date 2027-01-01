@@ -8,11 +8,11 @@ Rainfall Antares is a cross-platform desktop archive manager built with a Rust a
 - Configurable backend priority order; reorder or disable archive backends.
 - Optional compatibility workarounds for unusual archives, such as trailing-slash directory entries and CRC mismatches.
 - Support for browsing, extracting, creating, and editing common archive formats, including ZIP, 7z, RAR, ARC, XP3, TAR, and compressed TAR archives.
-- Read-only browsing and extraction for AppImage / SquashFS images and Flatpak single-file bundles.
+- Read-only browsing and extraction for AppImage / SquashFS images, Flatpak single-file bundles, Electron ASAR archives, and ISO 9660 / UDF / WIM images.
 
 ## Build
 
-Building requires Rust 1.97.1 or newer with Cargo, a C/C++23 compiler, Python 3, `pkg-config`, Qt 6.5 or newer (Qml, Quick, QuickControls2, Svg, Multimedia, and `qmake6`), libarchive, and zlib. Running the tests and editing archives also require `7z`. Flatpak bundles are browsed and extracted with the built-in read-only OSTree static-delta reader, without requiring `flatpak` or `ostree` at runtime.
+Building requires Rust 1.97.1 or newer with Cargo, a C/C++23 compiler, Python 3, `pkg-config`, Qt 6.5 or newer (Qml, Quick, QuickControls2, Svg, Multimedia, and `qmake6`), libarchive, and zlib. Running the tests and editing archives also require `7z`. Flatpak bundles are browsed and extracted with the built-in read-only OSTree static-delta reader, without requiring `flatpak` or `ostree` at runtime. ISO 9660, UDF and WIM images are parsed in pure Rust with `isomage`.
 
 Build the application and run the test suite:
 

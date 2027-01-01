@@ -983,6 +983,14 @@
             <translation>Browse and extract Flatpak single-file bundles using the built-in read-only OSTree static-delta reader.</translation>
         </message>
         <message>
+            <source>backend.asar_description</source>
+            <translation>Browse and extract Electron ASAR archives natively, including packed, unpacked and linked entries.</translation>
+        </message>
+        <message>
+            <source>backend.isomage_description</source>
+            <translation>Browse and extract ISO 9660, UDF and WIM images using the pure-Rust isomage parser.</translation>
+        </message>
+        <message>
             <source>backend.libarchive_description</source>
             <translation>Read and extract many archive formats. Create ZIP, 7z, TAR and compressed TAR archives.</translation>
         </message>

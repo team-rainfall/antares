@@ -9,4 +9,10 @@
       <match type="string" offset="0" value="XP3\r\n \n\x1a\x8b\x67"/>
     </magic>
   </mime-type>
+  <mime-type type="application/x-asar">
+    <comment>Electron ASAR archive</comment>
+    <comment xml:lang="zh_CN">Electron ASAR 压缩包</comment>
+    <comment xml:lang="zh_TW">Electron ASAR 壓縮檔</comment>
+    <glob pattern="*.asar"/>
+  </mime-type>
 </mime-info>

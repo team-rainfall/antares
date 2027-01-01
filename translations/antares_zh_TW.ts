@@ -983,6 +983,14 @@
             <translation>使用內建唯讀 OSTree 靜態增量讀取器檢視並解壓縮 Flatpak 單檔套件組合。</translation>
         </message>
         <message>
+            <source>backend.asar_description</source>
+            <translation>使用內建讀取器檢視及解壓縮 Electron ASAR 封存檔，支援內嵌檔案、unpacked 檔案和符號連結。</translation>
+        </message>
+        <message>
+            <source>backend.isomage_description</source>
+            <translation>使用純 Rust 的 isomage 解析器檢視及解壓縮 ISO 9660、UDF 和 WIM 映像。</translation>
+        </message>
+        <message>
             <source>backend.libarchive_description</source>
             <translation>讀取及解壓縮多種格式，建立 ZIP、7z、TAR 和壓縮 TAR。</translation>
         </message>
