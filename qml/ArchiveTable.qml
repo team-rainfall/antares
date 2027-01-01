@@ -12,6 +12,7 @@ Item {
     property real tableScale: 1.0
     property var previews: ({})
     property var videoThumbnails: ({})
+    property var shellIcons: ({})
     property var previewTried: ({})
     property real previewSizeLimitBytes: -1
     property bool previewVideos: true
@@ -47,6 +48,7 @@ Item {
     signal activateRequested()
     signal contextMenuRequested(real x, real y, string fullPath)
     signal previewsRequested(string entriesJson)
+    signal shellIconsRequested(string entriesJson)
     signal dragOutRequested(var paths)
     signal treeExpandRequested(string fullPath)
 
@@ -309,6 +311,12 @@ Item {
     function isVideoName(name) {
         return /\.(mp4|m4v|mov|mkv|webm|avi|wmv|flv|mpg|mpeg|mpe|3gp|3g2|ts|m2ts|mts|ogv|vob)$/i.test(name || "");
     }
+    function fileIconKey(name) {
+        var text = String(name || "");
+        var dot = text.lastIndexOf(".");
+        if (dot <= 0 || dot === text.length - 1) return "__none__";
+        return text.slice(dot + 1).toLowerCase();
+    }
     function canPreview(row) {
         if (!row || row.isDir) return false;
         var size = integerOr(row.entry.size, 0);
@@ -403,18 +411,43 @@ Item {
     function focusTable() {
         list.forceActiveFocus();
     }
+    function scrollPosition() {
+        return list ? list.contentY : 0;
+    }
+    function restoreScrollPosition(value) {
+        var target = Math.max(0, Number(value) || 0);
+        if (!list) return;
+        list.contentY = target;
+        Qt.callLater(function() {
+            if (!list) return;
+            var maximum = Math.max(0, list.contentHeight - list.height);
+            list.contentY = Math.min(target, maximum);
+        });
+    }
     function requestVisiblePreviews() {
         if (!rows || rows.length === 0 || list.height <= 0) return;
         var first = Math.max(0, Math.floor(list.contentY / rowHeight));
         var last = Math.min(rows.length - 1, Math.ceil((list.contentY + list.height) / rowHeight));
         var batch = [];
-        for (var i = first; i <= last && batch.length < 24; ++i) {
+        var iconBatch = [];
+        var seenIconKeys = ({});
+        for (var i = first; i <= last; ++i) {
             var row = rows[i];
-            if (!row || !canPreview(row)) continue;
-            if (previews[row.fullPath] !== undefined || previewTried[row.fullPath]) continue;
-            batch.push(row.entry);
+            if (!row) continue;
+            if (batch.length < 24 && canPreview(row)
+                    && previews[row.fullPath] === undefined && !previewTried[row.fullPath]) {
+                batch.push(row.entry);
+            }
+            if (!row.isDir && !canPreview(row) && iconBatch.length < 24) {
+                var key = fileIconKey(row.name);
+                if (shellIcons[key] === undefined && !seenIconKeys[key]) {
+                    seenIconKeys[key] = true;
+                    iconBatch.push({ name: row.name || row.fullPath, key: key });
+                }
+            }
         }
         if (batch.length > 0) previewsRequested(JSON.stringify(batch));
+        if (iconBatch.length > 0) shellIconsRequested(JSON.stringify(iconBatch));
     }
 
     onWidthChanged: scheduleFit()
@@ -638,6 +671,8 @@ Item {
                                     var previewMap = rowItem.modelData.isVideo ? table.videoThumbnails : table.previews;
                                     var previewUrl = previewMap[rowItem.modelData.fullPath];
                                     if (previewUrl) return previewUrl;
+                                    var shellUrl = table.shellIcons[table.fileIconKey(rowItem.modelData.name)];
+                                    if (shellUrl) return shellUrl;
                                     return "qrc:/icons/file.svg";
                                 }
                                 fillMode: Image.PreserveAspectFit

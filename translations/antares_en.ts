@@ -476,6 +476,26 @@
             <translation>Tree</translation>
         </message>
         <message>
+            <source>main.folders_first</source>
+            <translation>Always keep folders on top</translation>
+        </message>
+        <message>
+            <source>main.show_progress_details</source>
+            <translation>Show extraction progress details (speed and ETA)</translation>
+        </message>
+        <message>
+            <source>progress.speed_arg1</source>
+            <translation>Speed: %1/s</translation>
+        </message>
+        <message>
+            <source>progress.remaining_arg1</source>
+            <translation>Remaining: %1</translation>
+        </message>
+        <message>
+            <source>progress.calculating</source>
+            <translation>Calculating…</translation>
+        </message>
+        <message>
             <source>main.file_list_scale</source>
             <translation>File List Scale</translation>
         </message>

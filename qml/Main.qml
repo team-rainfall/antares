@@ -21,6 +21,7 @@ ApplicationWindow {
     property var previewTried: ({})
     property var videoThumbnails: ({})
     property var videoThumbnailQueue: []
+    property var shellIcons: ({})
     property var selectedPaths: []
     property string currentPath: ""
     property string searchText: ""
@@ -47,6 +48,8 @@ ApplicationWindow {
     property string viewMode: "normal"
     readonly property bool treeView: viewMode === "tree"
     property var treeExpanded: ({})
+    property bool showProgressDetails: true
+    property bool foldersFirst: true
     property var backendOrder: ["rust-zip", "rust-tar", "sevenz-turbo", "rar-rs", "pigzpp", "arcmax", "xp3", "appimage", "flatpak", "libarchive", "sevenzip"]
     property var disabledBackends: []
     readonly property var allBackends: ["rust-zip", "rust-tar", "sevenz-turbo", "rar-rs", "pigzpp", "arcmax", "xp3", "appimage", "flatpak", "libarchive", "sevenzip"]
@@ -57,7 +60,7 @@ ApplicationWindow {
     readonly property real previewSizeLimitBytes: behaviorSettings.previewSizeLimitEnabled
         ? Math.max(1, Math.min(1024, Math.round(Number(behaviorSettings.previewSizeLimitMb) || 32))) * 1024 * 1024
         : -1
-    property var rows: buildRows(entries, currentPath, searchText, sortKey, sortAscending, treeView, treeExpanded)
+    property var rows: buildRows(entries, currentPath, searchText, sortKey, sortAscending, treeView, treeExpanded, foldersFirst)
 
     Settings {
         id: generalSettings
@@ -65,6 +68,8 @@ ApplicationWindow {
         property bool showInformationPanel: true
         property bool useImageViewer: true
         property string viewMode: "normal"
+        property bool showProgressDetails: true
+        property bool foldersFirst: true
     }
     Settings {
         id: behaviorSettings
@@ -288,6 +293,30 @@ ApplicationWindow {
         videoThumbnailQueue = [];
         if (videoThumbnailLoader.item) videoThumbnailLoader.item.clear();
     }
+    function fileIconKey(name) {
+        var text = String(name || "");
+        var dot = text.lastIndexOf(".");
+        if (dot <= 0 || dot === text.length - 1) return "__none__";
+        return text.slice(dot + 1).toLowerCase();
+    }
+    function requestShellIcons(entriesJson) {
+        var list = [];
+        try { list = JSON.parse(entriesJson || "[]"); } catch (error) { list = []; }
+        if (!Array.isArray(list) || list.length === 0) return;
+        var next = {};
+        for (var existing in shellIcons) next[existing] = shellIcons[existing];
+        var changed = false;
+        for (var i = 0; i < list.length; ++i) {
+            var item = list[i];
+            if (!item || !item.name) continue;
+            var key = item.key || fileIconKey(item.name);
+            if (Object.prototype.hasOwnProperty.call(next, key)) continue;
+            var path = App.shell_icon_file(item.name);
+            next[key] = path ? App.file_url(path) : "";
+            changed = true;
+        }
+        if (changed) shellIcons = next;
+    }
     function withinPreviewSizeLimit(entry) {
         var limit = root.previewSizeLimitBytes;
         if (limit < 0) return true;
@@ -333,8 +362,8 @@ ApplicationWindow {
         if (key === "encrypted") return entry.encrypted ? t("main.yes") : t("main.no");
         return "";
     }
-    function compareRows(a, b, key, ascending) {
-        if (a.isDir !== b.isDir) return a.isDir === ascending ? -1 : 1;
+    function compareRows(a, b, key, ascending, foldersFirst) {
+        if (foldersFirst && a.isDir !== b.isDir) return a.isDir ? -1 : 1;
         var result = 0;
         if (key === "name") {
             result = a.lowerName < b.lowerName ? -1 : a.lowerName > b.lowerName ? 1 : 0;
@@ -375,7 +404,7 @@ ApplicationWindow {
         else if (sortKey !== "name") row.sortText = displayValue(row, sortKey).toLowerCase();
         return row;
     }
-    function buildTreeRows(entries, currentPath, searchText, sortKey, sortAscending, expandedPaths) {
+    function buildTreeRows(entries, currentPath, searchText, sortKey, sortAscending, expandedPaths, foldersFirst) {
         var prefix = currentPath ? currentPath + "/" : "";
         var list = Array.isArray(entries) ? entries : [];
         var nodes = ({});
@@ -467,7 +496,7 @@ ApplicationWindow {
                 var row = decorateRow(item, childPath, depth, hasChildren, expanded);
                 levelRows.push(row);
             }
-            levelRows.sort(function(a, b) { return compareRows(a, b, sortKey, sortAscending); });
+            levelRows.sort(function(a, b) { return compareRows(a, b, sortKey, sortAscending, foldersFirst); });
             for (var r = 0; r < levelRows.length; ++r) {
                 var currentRow = levelRows[r];
                 result.push(currentRow);
@@ -479,8 +508,8 @@ ApplicationWindow {
         emitChildren(currentPath, 0);
         return result;
     }
-    function buildRows(entries, currentPath, searchText, sortKey, sortAscending, treeMode, expandedPaths) {
-        if (treeMode) return buildTreeRows(entries, currentPath, searchText, sortKey, sortAscending, expandedPaths);
+    function buildRows(entries, currentPath, searchText, sortKey, sortAscending, treeMode, expandedPaths, foldersFirst) {
+        if (treeMode) return buildTreeRows(entries, currentPath, searchText, sortKey, sortAscending, expandedPaths, foldersFirst);
         var prefix = currentPath ? currentPath + "/" : "";
         var visible = ({});
         var order = [];
@@ -516,7 +545,7 @@ ApplicationWindow {
             var row = decorateRow(item, fullPath, 0, false, false);
             rows.push(row);
         }
-        rows.sort(function(a, b) { return compareRows(a, b, sortKey, sortAscending); });
+        rows.sort(function(a, b) { return compareRows(a, b, sortKey, sortAscending, foldersFirst); });
         return rows;
     }
     function selectedItems() {
@@ -541,8 +570,11 @@ ApplicationWindow {
         if (row.isDir) return "qrc:/icons/folder.svg";
         var images = previewsMap !== undefined ? previewsMap : root.previews;
         var videos = thumbnailsMap !== undefined ? thumbnailsMap : root.videoThumbnails;
-        if (row.isVideo) return videos[row.fullPath] || "qrc:/icons/file.svg";
-        return images[row.fullPath] || "qrc:/icons/file.svg";
+        if (row.isVideo && videos[row.fullPath]) return videos[row.fullPath];
+        if (images[row.fullPath]) return images[row.fullPath];
+        var shellUrl = root.shellIcons[root.fileIconKey(row.name || row.fullPath)];
+        if (shellUrl) return shellUrl;
+        return "qrc:/icons/file.svg";
     }
     function buildCrumbs(path) {
         var crumbs = [{ name: t("main.archive_root"), path: "", current: false }];
@@ -579,6 +611,8 @@ ApplicationWindow {
         sortAscending = uiSettings.sortAscending !== false;
         viewMode = generalSettings.viewMode === "tree" ? "tree" : "normal";
         generalSettings.viewMode = viewMode;
+        showProgressDetails = generalSettings.showProgressDetails !== false;
+        foldersFirst = generalSettings.foldersFirst !== false;
         showInformationPanel = generalSettings.showInformationPanel !== false;
         tableScale = normalizeTableScale(uiSettings.tableScale > 0 ? uiSettings.tableScale : 1.0);
         uiSettings.tableScale = tableScale;
@@ -593,7 +627,7 @@ ApplicationWindow {
             y = uiSettings.windowY;
         }
     }
-    function applySettings(language, showInfo, allowCrc, trailingSlash, scale, order, disabled, previewLimit, previewLimitMb, previewVideos, viewModeValue) {
+    function applySettings(language, showInfo, allowCrc, trailingSlash, scale, order, disabled, previewLimit, previewLimitMb, previewVideos, viewModeValue, progressDetailsValue, foldersFirstValue) {
         var previousLimit = root.previewSizeLimitBytes;
         var previousVideos = behaviorSettings.previewVideos;
         generalSettings.language = language;
@@ -601,6 +635,10 @@ ApplicationWindow {
         generalSettings.useImageViewer = settingsDialog.useImageViewer;
         viewMode = viewModeValue === "tree" ? "tree" : "normal";
         generalSettings.viewMode = viewMode;
+        showProgressDetails = progressDetailsValue !== false;
+        generalSettings.showProgressDetails = showProgressDetails;
+        foldersFirst = foldersFirstValue !== false;
+        generalSettings.foldersFirst = foldersFirst;
         behaviorSettings.allowCrcErrors = allowCrc;
         behaviorSettings.trailingSlashDirectories = trailingSlash;
         behaviorSettings.previewSizeLimitEnabled = previewLimit;
@@ -624,7 +662,8 @@ ApplicationWindow {
         settingsDialog.openSettings(generalSettings.language, showInformationPanel,
             behaviorSettings.allowCrcErrors, behaviorSettings.trailingSlashDirectories, root.tableScale,
             root.backendOrder, root.disabledBackends, behaviorSettings.previewSizeLimitEnabled,
-            behaviorSettings.previewSizeLimitMb, behaviorSettings.previewVideos, root.viewMode);
+            behaviorSettings.previewSizeLimitMb, behaviorSettings.previewVideos, root.viewMode,
+            root.showProgressDetails, root.foldersFirst);
     }
     function toggleInformationPanel() {
         showInformationPanel = !showInformationPanel;
@@ -782,7 +821,7 @@ ApplicationWindow {
                     root.enqueueVideoThumbnail(list[i].fullPath, list[i].fileUrl);
                 }
             } else {
-                next[list[i].fullPath] = list[i].fileUrl;
+                next[list[i].fullPath] = list[i].thumbnailUrl || list[i].fileUrl;
             }
         }
         var tried = {};
@@ -840,11 +879,13 @@ ApplicationWindow {
     }
     function toggleTreeExpanded(path) {
         if (!path) return;
+        var scrollY = archiveTable ? archiveTable.scrollPosition() : 0;
         var next = ({});
         for (var key in treeExpanded) next[key] = treeExpanded[key];
         if (next[path]) delete next[path];
         else next[path] = true;
         treeExpanded = next;
+        if (archiveTable) archiveTable.restoreScrollPosition(scrollY);
     }
     function activateSelection() {
         var items = selectedItems();
@@ -1448,6 +1489,7 @@ ApplicationWindow {
                         savedWidths: root.columnWidths
                         previews: root.previews
                         videoThumbnails: root.videoThumbnails
+                        shellIcons: root.shellIcons
                         previewTried: root.previewTried
                         previewSizeLimitBytes: root.previewSizeLimitBytes
                         previewVideos: behaviorSettings.previewVideos
@@ -1463,6 +1505,7 @@ ApplicationWindow {
                         onActivateRequested: root.activateSelection()
                         onContextMenuRequested: function(x, y, path) { rowMenu.popup() }
                         onPreviewsRequested: function(entriesJson) { root.requestPreviews(entriesJson); }
+                        onShellIconsRequested: function(entriesJson) { root.requestShellIcons(entriesJson); }
                         onDragOutRequested: function(paths) { root.startDragOut(paths); }
                     }
 
@@ -1706,8 +1749,8 @@ ApplicationWindow {
         tableScale: root.tableScale
         savedPasswords: root.savedPasswords
         onClearSavedPasswords: root.clearSavedPasswords()
-        onAcceptedSettings: function(language, showInfo, allowCrc, trailingSlash, scale, order, disabled, previewLimit, previewLimitMb, previewVideos, viewModeValue) {
-            root.applySettings(language, showInfo, allowCrc, trailingSlash, scale, order, disabled, previewLimit, previewLimitMb, previewVideos, viewModeValue);
+        onAcceptedSettings: function(language, showInfo, allowCrc, trailingSlash, scale, order, disabled, previewLimit, previewLimitMb, previewVideos, viewModeValue, progressDetailsValue, foldersFirstValue) {
+            root.applySettings(language, showInfo, allowCrc, trailingSlash, scale, order, disabled, previewLimit, previewLimitMb, previewVideos, viewModeValue, progressDetailsValue, foldersFirstValue);
         }
     }
     Loader {
@@ -1717,7 +1760,7 @@ ApplicationWindow {
     }
     Component {
         id: progressComponent
-        ProgressDialog { }
+        ProgressDialog { showDetails: root.showProgressDetails }
     }
     CreateWizard {
         id: createWizard

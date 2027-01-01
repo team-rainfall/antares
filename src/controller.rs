@@ -28,8 +28,10 @@ pub mod ffi {
         fn antaresInstallTableWheelFilter();
         #[rust_name = "antares_install_log_handler"]
         fn antaresInstallLogHandler();
-        #[rust_name = "antares_video_thumbnail"]
-        fn antaresVideoThumbnail(input: &QString, output: &QString) -> bool;
+        #[rust_name = "antares_shell_thumbnail"]
+        fn antaresShellThumbnail(input: &QString, output: &QString) -> bool;
+        #[rust_name = "antares_shell_icon"]
+        fn antaresShellIcon(name: &QString, output: &QString) -> bool;
         #[rust_name = "antares_ensure_main_window"]
         fn antaresEnsureMainWindow() -> bool;
         #[rust_name = "antares_show_startup_error"]
@@ -98,6 +100,9 @@ pub mod ffi {
 
         #[qinvokable]
         fn video_thumbnails_native(&self) -> bool;
+
+        #[qinvokable]
+        fn shell_icon_file(&self, name: &QString) -> QString;
 
         #[qinvokable]
         fn clipboard_paths(self: &App) -> QString;
@@ -253,15 +258,6 @@ fn make_file_url(path: &str) -> String {
         let trimmed = if path.starts_with('/') { path.as_str() } else { return format!("file://{}", percent_encode_path(&path)); };
         format!("file://{}", percent_encode_path(trimmed))
     }
-}
-
-fn is_video_path(path: &str) -> bool {
-    let lower = path.to_ascii_lowercase();
-    const EXTENSIONS: &[&str] = &[
-        ".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".wmv", ".flv", ".mpg", ".mpeg",
-        ".mpe", ".3gp", ".3g2", ".ts", ".m2ts", ".mts", ".ogv", ".vob",
-    ];
-    EXTENSIONS.iter().any(|extension| lower.ends_with(extension))
 }
 
 fn normalized_archive(path: &str) -> String {
@@ -703,6 +699,39 @@ impl ffi::App {
         cfg!(target_os = "windows")
     }
 
+    fn shell_icon_file(&self, name: &QString) -> QString {
+        let name_text = name.to_string();
+        let suffix = Path::new(&name_text)
+            .extension()
+            .and_then(|part| part.to_str())
+            .map(|part| {
+                part.chars()
+                    .filter(|character| character.is_ascii_alphanumeric())
+                    .take(16)
+                    .collect::<String>()
+                    .to_ascii_lowercase()
+            })
+            .filter(|part| !part.is_empty())
+            .unwrap_or_else(|| "file".to_string());
+        let dir = std::env::temp_dir().join(format!(
+            "rainfall-antares-shell-icons-{}",
+            std::process::id()
+        ));
+        let output = dir.join(format!("{suffix}.png"));
+        if !output.exists() {
+            if std::fs::create_dir_all(&dir).is_err() {
+                return QString::default();
+            }
+            if !ffi::antares_shell_icon(
+                name,
+                &QString::from(output.to_string_lossy().as_ref()),
+            ) {
+                return QString::default();
+            }
+        }
+        QString::from(output.to_string_lossy().as_ref())
+    }
+
     fn request_previews(mut self: Pin<&mut Self>, entries_json: &QString) {
         let archive = self.archive.to_string();
         if archive.is_empty() || self.busy {
@@ -755,9 +784,9 @@ impl ffi::App {
                 };
                 let url = make_file_url(&file);
                 let mut thumbnail_url = None;
-                if cfg!(target_os = "windows") && is_video_path(&file) {
+                if cfg!(target_os = "windows") {
                     let thumbnail = format!("{file}.thumb.png");
-                    if ffi::antares_video_thumbnail(
+                    if ffi::antares_shell_thumbnail(
                         &QString::from(file.as_str()),
                         &QString::from(thumbnail.as_str()),
                     ) {

@@ -476,6 +476,26 @@
             <translation>樹狀</translation>
         </message>
         <message>
+            <source>main.folders_first</source>
+            <translation>資料夾始終置於上方</translation>
+        </message>
+        <message>
+            <source>main.show_progress_details</source>
+            <translation>顯示解壓縮進度詳情（速度和預計時間）</translation>
+        </message>
+        <message>
+            <source>progress.speed_arg1</source>
+            <translation>速度：%1/s</translation>
+        </message>
+        <message>
+            <source>progress.remaining_arg1</source>
+            <translation>預計剩餘：%1</translation>
+        </message>
+        <message>
+            <source>progress.calculating</source>
+            <translation>計算中…</translation>
+        </message>
+        <message>
             <source>main.file_list_scale</source>
             <translation>檔案清單縮放</translation>
         </message>

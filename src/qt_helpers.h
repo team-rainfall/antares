@@ -9,6 +9,7 @@ void antaresSetClipboardPaths(const QString &pathsJson);
 void antaresStartFileDrag(const QString &pathsJson);
 void antaresInstallTableWheelFilter();
 void antaresInstallLogHandler();
-bool antaresVideoThumbnail(const QString &input, const QString &output);
+bool antaresShellThumbnail(const QString &input, const QString &output);
+bool antaresShellIcon(const QString &name, const QString &output);
 bool antaresEnsureMainWindow();
 void antaresShowStartupError();

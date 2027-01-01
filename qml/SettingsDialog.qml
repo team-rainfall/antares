@@ -14,12 +14,14 @@ Dialog {
     property int previewLimitMb: 32
     property bool previewVideos: true
     property string viewMode: "normal"
+    property bool showProgressDetails: true
+    property bool foldersFirst: true
     property real tableScale: 1.0
     property var backendOrder: []
     property var disabledBackends: []
     property var savedPasswords: []
     signal clearSavedPasswords()
-    signal acceptedSettings(string language, bool showInfo, bool allowCrc, bool trailingSlash, real scale, var order, var disabled, bool previewLimit, int previewLimitMb, bool previewVideos, string viewMode)
+    signal acceptedSettings(string language, bool showInfo, bool allowCrc, bool trailingSlash, real scale, var order, var disabled, bool previewLimit, int previewLimitMb, bool previewVideos, string viewMode, bool showProgressDetails, bool foldersFirst)
 
     modal: true
     title: I18n.t("main.settings")
@@ -27,12 +29,14 @@ Dialog {
     anchors.centerIn: Overlay.overlay
     width: Math.min(700, Overlay.overlay ? Overlay.overlay.width - 40 : 660)
 
-    function openSettings(languageCode, showInfo, allowCrc, trailingSlash, scaleValue, order, disabled, previewLimit, previewLimitMb, previewVideos, viewModeValue) {
+    function openSettings(languageCode, showInfo, allowCrc, trailingSlash, scaleValue, order, disabled, previewLimit, previewLimitMb, previewVideos, viewModeValue, progressDetailsValue, foldersFirstValue) {
         languageBox.currentIndex = 0;
         for (var i = 0; i < languageBox.model.length; ++i) {
             if (languageBox.model[i].value === languageCode) { languageBox.currentIndex = i; break; }
         }
         viewBox.currentIndex = viewModeValue === "tree" ? 1 : 0;
+        progressDetailsBox.checked = progressDetailsValue !== false;
+        foldersFirstBox.checked = foldersFirstValue !== false;
         showInfoBox.checked = showInfo;
         crcBox.checked = allowCrc;
         slashBox.checked = trailingSlash;
@@ -152,6 +156,14 @@ Dialog {
                 CheckBox {
                     id: viewerBox
                     text: I18n.t("main.use_builtin_image_viewer")
+                }
+                CheckBox {
+                    id: foldersFirstBox
+                    text: I18n.t("main.folders_first")
+                }
+                CheckBox {
+                    id: progressDetailsBox
+                    text: I18n.t("main.show_progress_details")
                 }
                 Item { Layout.fillHeight: true }
             }
@@ -343,7 +355,8 @@ Dialog {
                     var mode = viewBox.currentIndex >= 0 ? viewBox.model[viewBox.currentIndex].value : "normal";
                     dialog.close();
                     dialog.acceptedSettings(code, showInfoBox.checked, crcBox.checked, slashBox.checked, scaleSlider.value, backendOrder, disabledBackends,
-                        previewLimitBox.checked, previewLimitSpin.value, previewVideoBox.checked, mode);
+                        previewLimitBox.checked, previewLimitSpin.value, previewVideoBox.checked, mode,
+                        progressDetailsBox.checked, foldersFirstBox.checked);
                 }
             }
         }

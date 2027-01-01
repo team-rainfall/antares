@@ -1,18 +1,24 @@
 #include "qt_helpers.h"
 
+#include <QAbstractFileIconProvider>
 #include <QClipboard>
 #include <QDebug>
 #include <QDrag>
 #include <QEvent>
 #include <QFile>
+#include <QFileInfo>
 #include <QGuiApplication>
+#include <QIcon>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QMetaObject>
 #include <QMimeData>
+#include <QMimeDatabase>
+#include <QMetaObject>
+#include <QPixmap>
 #include <QQuickWindow>
 #include <QScreen>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <QUrl>
 #include <QVariant>
@@ -25,6 +31,7 @@
 #endif
 #include <windows.h>
 #include <ole2.h>
+#include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
 #endif
@@ -147,7 +154,7 @@ void antaresShowStartupError()
 #endif
 }
 
-bool antaresVideoThumbnail(const QString &input, const QString &output)
+bool antaresShellThumbnail(const QString &input, const QString &output)
 {
 #ifdef Q_OS_WIN
     const HRESULT initResult = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -197,6 +204,62 @@ bool antaresVideoThumbnail(const QString &input, const QString &output)
     Q_UNUSED(input);
     Q_UNUSED(output);
     return false;
+#endif
+}
+
+bool antaresShellIcon(const QString &name, const QString &output)
+{
+    QString suffix = QFileInfo(name).suffix();
+    QString safe;
+    for (const QChar character : suffix) {
+        if (character.isLetterOrNumber() && safe.size() < 16)
+            safe.append(character.toLower());
+    }
+    if (safe.isEmpty())
+        safe = QStringLiteral("file");
+    QTemporaryDir tempDir;
+    if (!tempDir.isValid())
+        return false;
+    const QString probePath = tempDir.filePath(
+        safe == QStringLiteral("file") ? QStringLiteral("antares-icon-file")
+                                       : QStringLiteral("antares-icon.") + safe);
+    QFile probe(probePath);
+    if (!probe.open(QIODevice::WriteOnly))
+        return false;
+    probe.close();
+#ifdef Q_OS_WIN
+    SHFILEINFOW info{};
+    const DWORD attributes = FILE_ATTRIBUTE_NORMAL;
+    if (!SHGetFileInfoW(reinterpret_cast<LPCWSTR>(probePath.utf16()),
+                        attributes,
+                        &info,
+                        sizeof(info),
+                        SHGFI_ICON | SHGFI_LARGEICON | SHGFI_USEFILEATTRIBUTES)
+        || !info.hIcon) {
+        return false;
+    }
+    const QImage image = QImage::fromHICON(info.hIcon);
+    DestroyIcon(info.hIcon);
+    if (image.isNull())
+        return false;
+    return image.save(output, "PNG");
+#else
+    QIcon icon;
+    QMimeDatabase database;
+    const QMimeType mime = database.mimeTypeForFile(QFileInfo(probePath));
+    icon = QIcon::fromTheme(mime.iconName());
+    if (icon.isNull())
+        icon = QIcon::fromTheme(mime.genericIconName());
+    if (icon.isNull()) {
+        QAbstractFileIconProvider provider;
+        icon = provider.icon(QFileInfo(probePath));
+    }
+    if (icon.isNull())
+        return false;
+    const QPixmap pixmap = icon.pixmap(QSize(64, 64));
+    if (pixmap.isNull())
+        return false;
+    return pixmap.save(output, "PNG");
 #endif
 }
 

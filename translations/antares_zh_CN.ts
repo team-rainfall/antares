@@ -476,6 +476,26 @@
             <translation>树形</translation>
         </message>
         <message>
+            <source>main.folders_first</source>
+            <translation>文件夹始终置于上方</translation>
+        </message>
+        <message>
+            <source>main.show_progress_details</source>
+            <translation>显示解压进度详情（速度和预计时间）</translation>
+        </message>
+        <message>
+            <source>progress.speed_arg1</source>
+            <translation>速度：%1/s</translation>
+        </message>
+        <message>
+            <source>progress.remaining_arg1</source>
+            <translation>预计剩余：%1</translation>
+        </message>
+        <message>
+            <source>progress.calculating</source>
+            <translation>计算中…</translation>
+        </message>
+        <message>
             <source>main.file_list_scale</source>
             <translation>文件列表缩放</translation>
         </message>
