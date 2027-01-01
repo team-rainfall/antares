@@ -999,27 +999,14 @@ fn preview_size_limit_can_be_configured() {
 }
 
 #[test]
-fn rar_rs_creates_lists_and_extracts_without_external_tools() {
+fn rar_rs_reads_and_extracts_without_rar_creation() {
     let fx = Fixture::new();
     let disabled = json!([
-        "libarchive",
-        "sevenzip",
-        "rust-zip",
-        "rust-tar",
-        "sevenz-turbo",
-        "pigzpp"
+        "libarchive", "sevenzip", "rust-zip", "rust-tar", "sevenz-turbo",
+        "pigzpp", "arcmax", "xp3", "appimage", "flatpak", "asar", "isomage"
     ]);
     let archive = fx.p("测试.rar");
-    fs::create_dir(fx.p("data/empty")).unwrap();
-    fs::write(fx.p("data/中文.txt"), b"archive data".repeat(8000)).unwrap();
-    let created = run(
-        json!({"operation":"create", "archive":archive, "format":"rar",
-        "compressionLevel":9, "paths":[fx.p("data")], "disabledBackends":disabled}),
-    );
-    assert!(has_entry(&created, "data/中文.txt"), "{created}");
-    assert!(fs::read(&archive)
-        .unwrap()
-        .starts_with(b"Rar!\x1a\x07\x01\x00"));
+    fs::write(&archive, include_bytes!("fixtures/rar5-sample.rar")).unwrap();
     let props =
         run(json!({"operation":"properties", "archive":archive, "disabledBackends":disabled}));
     assert_eq!(props["archiveType"], "RAR archive", "{props}");
@@ -1031,46 +1018,40 @@ fn rar_rs_creates_lists_and_extracts_without_external_tools() {
     assert!(Path::new(&fx.p("out/data/empty")).is_dir());
     assert_eq!(
         fs::read(fx.p("out/data/中文.txt")).unwrap(),
-        b"archive data".repeat(8000)
+        b"archive data".repeat(4000)
     );
-    let denied = run(
-        json!({"operation":"create", "archive":archive, "format":"rar",
-        "paths":[fx.p("data")], "disabledBackends":["rar-rs"]}),
-    );
+
+    // Creating RAR archives is intentionally unsupported.
+    let denied = run(json!({
+        "operation": "create", "archive": fx.p("new.rar"), "format": "rar",
+        "paths": [fx.p("data")], "disabledBackends": disabled
+    }));
     assert!(denied.get("error").is_some(), "{denied}");
-    let empty = run(
-        json!({"operation":"create", "archive":fx.p("empty.rar"), "format":"rar",
-        "paths":[], "disabledBackends":disabled}),
-    );
-    assert_eq!(empty["entries"], json!([]), "{empty}");
+    assert!(!Path::new(&fx.p("new.rar")).exists());
 }
 
 #[test]
-fn rar_rs_checks_passwords_with_and_without_hidden_names() {
+fn rar_rs_reads_password_protected_hidden_names() {
     let fx = Fixture::new();
-    for hidden in [false, true] {
-        let archive = fx.p(&format!("encrypted-{hidden}.rar"));
-        let created = run(
-            json!({"operation":"create", "archive":archive, "format":"rar",
-            "password":"test-pass", "encryptHeaders":hidden, "paths":[fx.p("src/a.txt")],
-            "disabledBackends":["sevenzip", "libarchive"]}),
-        );
-        assert!(has_entry(&created, "a.txt"), "{created}");
-        for password in ["", "wrong"] {
-            let denied = run(json!({"operation":"read", "archive":archive, "password":password}));
-            assert_eq!(denied["passwordRequired"], true, "{hidden}: {denied}");
-        }
-        let staged = run(
-            json!({"operation":"stage", "archive":archive, "password":"test-pass",
-            "disabledBackends":["sevenzip", "libarchive"], "items":created["entries"]}),
-        );
-        assert!(staged.get("error").is_none(), "{staged}");
-        assert_eq!(
-            fs::read(staged["path"].as_str().unwrap()).unwrap(),
-            b"hello world"
-        );
-        fs::remove_dir_all(staged["stagingDirectory"].as_str().unwrap()).unwrap();
+    let archive = fx.p("encrypted.rar");
+    fs::write(&archive, include_bytes!("fixtures/rar5-encrypted.rar")).unwrap();
+    for password in ["", "wrong"] {
+        let denied = run(json!({"operation":"read", "archive":archive, "password":password}));
+        assert_eq!(denied["passwordRequired"], true, "{denied}");
     }
+    let read = run(json!({"operation":"read", "archive":archive, "password":"test-pass"}));
+    assert!(read.get("error").is_none(), "{read}");
+    assert!(has_entry(&read, "中文.txt"), "{read}");
+    let staged = run(json!({
+        "operation":"stage", "archive":archive, "password":"test-pass",
+        "disabledBackends":["sevenzip", "libarchive"], "items":read["entries"]
+    }));
+    assert!(staged.get("error").is_none(), "{staged}");
+    assert_eq!(
+        fs::read(staged["path"].as_str().unwrap()).unwrap(),
+        b"archive data".repeat(4000)
+    );
+    fs::remove_dir_all(staged["stagingDirectory"].as_str().unwrap()).unwrap();
 }
 
 #[test]

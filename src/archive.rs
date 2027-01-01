@@ -253,7 +253,7 @@ struct CreateFormat {
     encryption: bool,
 }
 
-const CREATE_FORMATS: [CreateFormat; 10] = [
+const CREATE_FORMATS: [CreateFormat; 9] = [
     CreateFormat {
         extension: "arc",
         container: "arc",
@@ -263,11 +263,6 @@ const CREATE_FORMATS: [CreateFormat; 10] = [
         extension: "xp3",
         container: "xp3",
         encryption: false,
-    },
-    CreateFormat {
-        extension: "rar",
-        container: "rar",
-        encryption: true,
     },
     CreateFormat {
         extension: "zip",
@@ -1690,7 +1685,7 @@ fn create_archive(path: &str, request: &Value) -> AResult<Value> {
             || password.contains('\n')
             || password.contains('\r')
             || password.contains('\0')))
-        || (hidden && (!matches!(format.as_str(), "7z" | "rar") || password.is_empty()))
+        || (hidden && (format != "7z" || password.is_empty()))
     {
         return fail("archive.invalid_encryption_settings");
     }

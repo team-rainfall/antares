@@ -13,7 +13,6 @@ const SUITES: &[(&str, &[BackendKind])] = &[
     ("zip", &[RustZip, Pigzpp, LibArchive, SevenZip]),
     ("tar.gz", &[RustTar, Pigzpp, LibArchive]),
     ("7z", &[LibArchive, SevenTurbo, SevenZip]),
-    ("rar", &[Rar, LibArchive, SevenZip]),
     ("arc", &[ArcMax]),
     ("xp3", &[Xp3]),
 ];

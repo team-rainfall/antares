@@ -486,7 +486,7 @@ impl Backend for Cli {
         list_seven_zip(path, password, job)
     }
     fn create(&self, c: &Create<'_>) -> Option<AResult<()>> {
-        if matches!(c.format, "rar" | "arc") {
+        if c.format == "arc" {
             return None;
         }
         Some(create_with_sevenzip(

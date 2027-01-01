@@ -16,11 +16,11 @@ Dialog {
     required property var names
     signal requested(var request)
     readonly property var formats: ({
-        "all": ["zip", "tar.gz", "7z", "rar", "arc", "xp3"], "rust-zip": ["zip"],
+        "all": ["zip", "tar.gz", "7z", "arc", "xp3"], "rust-zip": ["zip"],
         "rust-tar": ["tar.gz"], "pigzpp": ["zip", "tar.gz"], "sevenz-turbo": ["7z"],
         "arcmax": ["arc"], "xp3": ["xp3"],
-        "rar-rs": ["rar"], "libarchive": ["zip", "tar.gz", "7z", "rar"],
-        "sevenzip": ["zip", "7z", "rar"]
+        "libarchive": ["zip", "tar.gz", "7z"],
+        "sevenzip": ["zip", "7z"]
     })
     readonly property string backendId: backend.currentIndex > 0 ? backends[backend.currentIndex - 1] : "all"
     readonly property var choices: formats[backendId] || []

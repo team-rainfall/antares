@@ -960,7 +960,7 @@
         </message>
         <message>
             <source>backend.rar_rs_description</source>
-            <translation>Read and extract RAR archives. Create RAR5 archives with optional password protection and hidden file names.</translation>
+            <translation>Read and extract RAR archives, including password-protected archives and hidden file names.</translation>
         </message>
         <message>
             <source>backend.pigzpp_description</source>

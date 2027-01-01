@@ -7,8 +7,8 @@ Rainfall Antares is a cross-platform desktop archive manager built with a Rust a
 - Clipboard file copy and paste support, including on Wayland.
 - Configurable backend priority order; reorder or disable archive backends.
 - Optional compatibility workarounds for unusual archives, such as trailing-slash directory entries and CRC mismatches.
-- Support for browsing, extracting, creating, and editing common archive formats, including ZIP, 7z, RAR, ARC, XP3, TAR, and compressed TAR archives.
-- Read-only browsing and extraction for AppImage / SquashFS images, Flatpak single-file bundles, Electron ASAR archives, and ISO 9660 / UDF / WIM images.
+- Support for browsing, extracting, creating, and editing common archive formats, including ZIP, 7z, ARC, XP3, TAR, and compressed TAR archives.
+- Read-only browsing and extraction for RAR archives, AppImage / SquashFS images, Flatpak single-file bundles, Electron ASAR archives, and ISO 9660 / UDF / WIM images.
 
 ## Build
 

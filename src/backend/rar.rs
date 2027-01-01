@@ -1,8 +1,5 @@
 use super::*;
-use rar_rs::{
-    ArchiveReader as RarReader, ArchiveWriter, CompressionLevel, EntryWriteOptions, RarError,
-    ReadOptions, WriteEntry, WriterOptions,
-};
+use rar_rs::{ArchiveReader as RarReader, RarError, ReadOptions};
 
 pub(super) struct Rar;
 
@@ -21,50 +18,10 @@ fn open(path: &str, password: &str) -> AResult<RarReader> {
     RarReader::open_with_password(path, password).map_err(error)
 }
 
-fn write_archive(c: &Create<'_>) -> AResult<()> {
-    let options = WriterOptions::new()
-        .thread_count(threads().into())
-        .password(c.password)
-        .encrypt_headers(c.hidden);
-    let mut writer = ArchiveWriter::create_with(c.output, options).map_err(error)?;
-    let level = match c.level.unwrap_or(5) {
-        0 => CompressionLevel::STORE,
-        1..=2 => CompressionLevel::FASTEST,
-        3..=4 => CompressionLevel::FAST,
-        5..=6 => CompressionLevel::NORMAL,
-        7..=8 => CompressionLevel::GOOD,
-        _ => CompressionLevel::BEST,
-    };
-    let entries: Vec<_> = c
-        .entries
-        .iter()
-        .map(|item| {
-            let source = Path::new(item["source"].as_str().unwrap_or_default());
-            let name = item["fullPath"].as_str().unwrap_or_default();
-            if item_is_dir(item) {
-                WriteEntry::directory_as(source, name)
-            } else {
-                WriteEntry::path_as_with(
-                    source,
-                    name,
-                    EntryWriteOptions::new().compression_level(level),
-                )
-            }
-        })
-        .collect();
-    writer.add_batch(&entries).map_err(error)?;
-    writer.finish().map_err(error)?;
-    Ok(())
-}
-
 impl Backend for Rar {
     fn accepts(&self, header: &[u8], multipart: bool) -> bool {
         // Native RAR volumes are discovered by rar-rs; raw .001 slices need a stream backend.
         !multipart && (header.starts_with(b"Rar!\x1a\x07") || header.starts_with(b"RE~^"))
-    }
-
-    fn create(&self, c: &Create<'_>) -> Option<AResult<()>> {
-        (c.format == "rar").then(|| write_archive(c))
     }
 
     fn list(&self, path: &str, password: &str, job: Option<&Job>) -> AResult<Listing> {

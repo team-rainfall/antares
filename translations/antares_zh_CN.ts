@@ -960,7 +960,7 @@
         </message>
         <message>
             <source>backend.rar_rs_description</source>
-            <translation>读取和解压 RAR，创建 RAR5，支持密码加密和隐藏文件名。</translation>
+            <translation>读取和解压 RAR 归档，支持密码保护和隐藏文件名。</translation>
         </message>
         <message>
             <source>backend.pigzpp_description</source>

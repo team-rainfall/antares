@@ -1736,7 +1736,7 @@ ApplicationWindow {
     }
     BenchmarkDialog {
         id: benchmarkDialog
-        backends: root.allBackends.filter(function(id) { return id !== "appimage" && id !== "flatpak" && id !== "asar" && id !== "isomage"; })
+        backends: root.allBackends.filter(function(id) { return id !== "appimage" && id !== "flatpak" && id !== "asar" && id !== "isomage" && id !== "rar-rs"; })
         names: settingsDialog.backendNames
         onRequested: function(request) {
             root.doRequest("benchmark", request, function(response) {

@@ -16,7 +16,6 @@ Dialog {
     readonly property var formats: [
         { extension: "zip", encryption: true, compression: true },
         { extension: "7z", encryption: true, compression: true },
-        { extension: "rar", encryption: true, compression: true },
         { extension: "arc", encryption: true, compression: true },
         { extension: "xp3", encryption: false, compression: true },
         { extension: "tar", encryption: false, compression: false },
@@ -67,7 +66,7 @@ Dialog {
         var enabled = choice.encryption && encryptBox.checked;
         passwordField.enabled = enabled;
         confirmField.enabled = enabled;
-        hideNamesBox.enabled = enabled && (choice.extension === "7z" || choice.extension === "rar");
+        hideNamesBox.enabled = enabled && choice.extension === "7z";
     }
     function validateFirstPage() {
         var text = pathField.text.trim();
