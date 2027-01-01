@@ -988,7 +988,7 @@
         </message>
         <message>
             <source>backend.isomage_description</source>
-            <translation>Browse and extract ISO 9660, UDF and WIM images using the pure-Rust isomage parser.</translation>
+            <translation>Browse and extract ISO 9660, UDF, WIM and Apple DMG (UDIF/HFS+) images using the built-in pure-Rust readers.</translation>
         </message>
         <message>
             <source>backend.libarchive_description</source>

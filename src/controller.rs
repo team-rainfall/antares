@@ -304,6 +304,7 @@ fn mime_type_for(path: &str) -> &'static str {
         "iso" => "application/vnd.efi.iso",
         "udf" => "application/vnd.efi.iso",
         "wim" => "application/x-ms-wim",
+        "dmg" => "application/x-apple-diskimage",
         "tar" => "application/x-tar",
         "gz" | "tgz" => "application/gzip",
         "bz2" | "tbz2" => "application/x-bzip2",

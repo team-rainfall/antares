@@ -66,6 +66,7 @@ impl BackendKind {
 
 mod arc;
 mod asar;
+mod dmg;
 mod flatpak;
 mod isomage;
 mod native;

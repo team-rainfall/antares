@@ -1861,6 +1861,7 @@ fn archive_type_description(listing: &Listing) -> String {
                 "arj" => "ARJ archive".to_string(),
                 "chm" => "CHM file".to_string(),
                 "wim" => "WIM image".to_string(),
+                "dmg" => "Apple DMG disk image".to_string(),
                 "nsis" => "NSIS installer".to_string(),
                 "" if listing.raw => "Compressed file".to_string(),
                 "" => "Archive".to_string(),

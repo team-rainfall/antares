@@ -73,6 +73,7 @@ version = "0.1.1"
 dependencies = [
  "arcmax",
  "backhand",
+ "bzip2-turbo",
  "cc",
  "chrono",
  "crc32fast",

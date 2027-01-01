@@ -988,7 +988,7 @@
         </message>
         <message>
             <source>backend.isomage_description</source>
-            <translation>使用純 Rust 的 isomage 解析器檢視及解壓縮 ISO 9660、UDF 和 WIM 映像。</translation>
+            <translation>使用內建純 Rust 讀取器檢視及解壓縮 ISO 9660、UDF、WIM 和 Apple DMG（UDIF/HFS+）映像。</translation>
         </message>
         <message>
             <source>backend.libarchive_description</source>

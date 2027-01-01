@@ -2141,3 +2141,208 @@ fn isomage_backend_reads_iso_and_wim_images() {
     }));
     assert_eq!(props["archiveType"], "WIM image", "{props}");
 }
+
+fn hfs_record(parent: u32, name: &str, data: &[u8]) -> Vec<u8> {
+    let mut units = Vec::new();
+    for unit in name.encode_utf16() {
+        units.extend_from_slice(&unit.to_be_bytes());
+    }
+    let key_length = 6 + units.len();
+    let mut record = Vec::new();
+    record.extend_from_slice(&(key_length as u16).to_be_bytes());
+    record.extend_from_slice(&parent.to_be_bytes());
+    record.extend_from_slice(&((units.len() / 2) as u16).to_be_bytes());
+    record.extend_from_slice(&units);
+    record.extend_from_slice(data);
+    record
+}
+
+fn hfs_folder(parent: u32, name: &str, cnid: u32) -> Vec<u8> {
+    let mut data = vec![0u8; 88];
+    data[0..2].copy_from_slice(&1u16.to_be_bytes());
+    data[8..12].copy_from_slice(&cnid.to_be_bytes());
+    hfs_record(parent, name, &data)
+}
+
+fn hfs_file(parent: u32, name: &str, cnid: u32, mode: u16, size: u64, extents: &[(u32, u32)]) -> Vec<u8> {
+    let mut data = vec![0u8; 248];
+    data[0..2].copy_from_slice(&2u16.to_be_bytes());
+    data[8..12].copy_from_slice(&cnid.to_be_bytes());
+    data[42..44].copy_from_slice(&mode.to_be_bytes());
+    data[88..96].copy_from_slice(&size.to_be_bytes());
+    let total_blocks: u32 = extents.iter().map(|(_, count)| *count).sum();
+    data[100..104].copy_from_slice(&total_blocks.to_be_bytes());
+    for (index, (start, count)) in extents.iter().take(8).enumerate() {
+        let offset = 104 + index * 8;
+        data[offset..offset + 4].copy_from_slice(&start.to_be_bytes());
+        data[offset + 4..offset + 8].copy_from_slice(&count.to_be_bytes());
+    }
+    hfs_record(parent, name, &data)
+}
+
+fn build_test_hfs_image() -> Vec<u8> {
+    const BLOCK: usize = 512;
+    const VOLUME_BLOCKS: usize = 24;
+    const NODE: usize = 2048;
+    let mut image = vec![0u8; BLOCK * VOLUME_BLOCKS];
+
+    let header = &mut image[1024..1024 + 512];
+    header[0..2].copy_from_slice(&0x482Bu16.to_be_bytes());
+    header[2..4].copy_from_slice(&4u16.to_be_bytes());
+    header[40..44].copy_from_slice(&(BLOCK as u32).to_be_bytes());
+    header[272..280].copy_from_slice(&((NODE * 2) as u64).to_be_bytes());
+    header[284..288].copy_from_slice(&((NODE * 2 / BLOCK) as u32).to_be_bytes());
+    header[288..292].copy_from_slice(&4u32.to_be_bytes());
+    header[292..296].copy_from_slice(&((NODE * 2 / BLOCK) as u32).to_be_bytes());
+
+    // Catalog B-tree header node at block 4.
+    let catalog_offset = 4 * BLOCK;
+    let header_node = &mut image[catalog_offset..catalog_offset + NODE];
+    header_node[8] = 1;
+    header_node[10..12].copy_from_slice(&3u16.to_be_bytes());
+    header_node[14 + 10..14 + 14].copy_from_slice(&1u32.to_be_bytes());
+    header_node[14 + 14..14 + 18].copy_from_slice(&1u32.to_be_bytes());
+    header_node[14 + 18..14 + 20].copy_from_slice(&(NODE as u16).to_be_bytes());
+
+    let leaf_offset = catalog_offset + NODE;
+    let records = vec![
+        hfs_folder(2, "docs", 10),
+        hfs_file(10, "readme.txt", 20, 0o100644, 10, &[(14, 1)]),
+        hfs_file(2, "big.bin", 21, 0o100644, 1024, &[(16, 1), (18, 1)]),
+        hfs_file(2, "root.txt", 22, 0o100755, 5, &[(20, 1)]),
+    ];
+    let leaf = &mut image[leaf_offset..leaf_offset + NODE];
+    leaf[8] = 0xFF;
+    leaf[10..12].copy_from_slice(&(records.len() as u16).to_be_bytes());
+    let mut cursor = 14usize;
+    for (index, record) in records.iter().enumerate() {
+        let table_offset = NODE - 2 * (index + 1);
+        leaf[table_offset..table_offset + 2].copy_from_slice(&(cursor as u16).to_be_bytes());
+        leaf[cursor..cursor + record.len()].copy_from_slice(record);
+        cursor += record.len();
+    }
+    let table_offset = NODE - 2 * (records.len() + 1);
+    leaf[table_offset..table_offset + 2].copy_from_slice(&(cursor as u16).to_be_bytes());
+
+    image[14 * BLOCK..14 * BLOCK + 10].copy_from_slice(b"hello hfs\n");
+    for offset in 0..512 {
+        image[16 * BLOCK + offset] = b'A';
+        image[18 * BLOCK + offset] = b'B';
+    }
+    image[20 * BLOCK..20 * BLOCK + 5].copy_from_slice(b"root!");
+    image
+}
+
+fn test_base64(data: &[u8]) -> String {
+    let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut output = String::new();
+    for chunk in data.chunks(3) {
+        let b0 = chunk[0];
+        let b1 = if chunk.len() > 1 { chunk[1] } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] } else { 0 };
+        output.push(alphabet[(b0 >> 2) as usize] as char);
+        output.push(alphabet[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
+        output.push(if chunk.len() > 1 { alphabet[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize] as char } else { '=' });
+        output.push(if chunk.len() > 2 { alphabet[(b2 & 0x3f) as usize] as char } else { '=' });
+    }
+    output
+}
+
+fn build_test_dmg() -> Vec<u8> {
+    use std::io::Write;
+    let hfs = build_test_hfs_image();
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(&hfs).unwrap();
+    let compressed = encoder.finish().unwrap();
+    let sectors = (hfs.len() / 512) as u64;
+
+    let mut blkx = vec![0u8; 204];
+    blkx[0..4].copy_from_slice(b"mish");
+    blkx[4..8].copy_from_slice(&1u32.to_be_bytes());
+    blkx[16..24].copy_from_slice(&sectors.to_be_bytes());
+    let mut chunk = vec![0u8; 40];
+    chunk[0..4].copy_from_slice(&0x8000_0005u32.to_be_bytes());
+    chunk[16..24].copy_from_slice(&sectors.to_be_bytes());
+    chunk[32..40].copy_from_slice(&(compressed.len() as u64).to_be_bytes());
+    blkx.extend_from_slice(&chunk);
+    let mut terminator = vec![0u8; 40];
+    terminator[0..4].copy_from_slice(&0xffff_ffffu32.to_be_bytes());
+    terminator[8..16].copy_from_slice(&sectors.to_be_bytes());
+    blkx.extend_from_slice(&terminator);
+
+    let xml = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict><key>resource-fork</key><dict><key>blkx</key><array><dict><key>CFName</key><string>Test HFS</string><key>Data</key><data>{}</data></dict></array></dict></dict></plist>",
+        test_base64(&blkx)
+    );
+    let xml_offset = compressed.len() as u64;
+    let mut output = compressed;
+    output.extend_from_slice(xml.as_bytes());
+    let mut koly = vec![0u8; 512];
+    koly[0..4].copy_from_slice(b"koly");
+    koly[4..8].copy_from_slice(&4u32.to_be_bytes());
+    koly[8..12].copy_from_slice(&512u32.to_be_bytes());
+    koly[32..40].copy_from_slice(&xml_offset.to_be_bytes());
+    koly[216..224].copy_from_slice(&xml_offset.to_be_bytes());
+    koly[224..232].copy_from_slice(&(xml.len() as u64).to_be_bytes());
+    koly[492..500].copy_from_slice(&sectors.to_be_bytes());
+    output.extend_from_slice(&koly);
+    output
+}
+
+#[test]
+fn isomage_backend_reads_and_extracts_dmg_hfs_image() {
+    let fx = Fixture::new();
+    let archive = fx.p("test.dmg");
+    fs::write(&archive, build_test_dmg()).unwrap();
+    let disabled = json!([
+        "rust-zip", "rust-tar", "sevenz-turbo", "rar-rs", "pigzpp",
+        "arcmax", "xp3", "appimage", "flatpak", "asar", "libarchive", "sevenzip"
+    ]);
+    let read = run(json!({
+        "operation": "read", "archive": archive,
+        "backendOrder": ["isomage"], "disabledBackends": disabled
+    }));
+    assert!(read.get("error").is_none(), "{read}");
+    assert_eq!(read["writable"], false, "{read}");
+    assert!(has_entry(&read, "docs"), "{read}");
+    assert!(has_entry(&read, "docs/readme.txt"), "{read}");
+    assert!(has_entry(&read, "big.bin"), "{read}");
+    assert!(has_entry(&read, "root.txt"), "{read}");
+    let all = entries(&read);
+    let root_entry = all.iter().find(|entry| entry["fullPath"] == "root.txt").unwrap();
+    assert_eq!(root_entry["mode"], "-rwxr-xr-x", "{read}");
+    assert_eq!(root_entry["size"], 5, "{read}");
+    let props = run(json!({
+        "operation": "properties", "archive": archive,
+        "backendOrder": ["isomage"], "disabledBackends": disabled
+    }));
+    assert_eq!(props["archiveType"], "Apple DMG disk image", "{props}");
+    assert_eq!(props["readOnly"], true, "{props}");
+
+    let destination = fx.p("dmg-out");
+    fs::create_dir_all(&destination).unwrap();
+    let extracted = run(json!({
+        "operation": "extract", "archive": archive,
+        "backendOrder": ["isomage"], "disabledBackends": disabled,
+        "items": [
+            {"fullPath": "docs", "isDirectory": true},
+            {"fullPath": "big.bin", "isDirectory": false},
+            {"fullPath": "root.txt", "isDirectory": false}
+        ],
+        "destination": destination
+    }));
+    assert!(extracted.get("error").is_none(), "{extracted}");
+    assert_eq!(fs::read(Path::new(&destination).join("docs/readme.txt")).unwrap(), b"hello hfs\n");
+    assert_eq!(fs::read(Path::new(&destination).join("root.txt")).unwrap(), b"root!");
+    let big = fs::read(Path::new(&destination).join("big.bin")).unwrap();
+    assert_eq!(big.len(), 1024);
+    assert!(big[..512].iter().all(|byte| *byte == b'A'));
+    assert!(big[512..].iter().all(|byte| *byte == b'B'));
+
+    let tested = run(json!({
+        "operation": "test", "archive": archive,
+        "backendOrder": ["isomage"], "disabledBackends": disabled
+    }));
+    assert_eq!(tested["ok"], true, "{tested}");
+    assert_eq!(tested["testedEntries"], 3, "{tested}");
+}
