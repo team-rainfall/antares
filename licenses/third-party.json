@@ -1,7 +1,7 @@
 {
   "application": {
     "name": "Rainfall Antares",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "codename": "Silent Realms",
     "description": "A simple archive manager with unique features.",
     "license": "GPL-3.0-only",

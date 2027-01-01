@@ -31,10 +31,10 @@ make install DESTDIR=/path/to/stage PREFIX=/usr
 Platform-specific packaging tasks are also available:
 
 ```sh
-make tar.gz       # dist/rainfall-antares-0.1.0-linux-$(uname -m).tar.gz
-make appimage     # dist/rainfall-antares-0.1.0-$(uname -m).AppImage
-make arch         # dist/rainfall-antares-0.1.0-1-$(uname -m).pkg.tar.zst
-make flatpak      # dist/rainfall-antares-0.1.0-$(uname -m).flatpak
+make tar.gz       # dist/rainfall-antares-0.1.1-linux-$(uname -m).tar.gz
+make appimage     # dist/rainfall-antares-0.1.1-$(uname -m).AppImage
+make arch         # dist/rainfall-antares-0.1.1-1-$(uname -m).pkg.tar.zst
+make flatpak      # dist/rainfall-antares-0.1.1-$(uname -m).flatpak
 make dist         # Build all four packages above
 ```
 
@@ -58,7 +58,7 @@ make windows
 make windows-dist
 ```
 
-The build uses MSVCRT consistently and automatically prepares static libarchive, MSVCRT-based Qt, and MinGW runtime files. `make windows` creates the deployment at `build/windows-x86_64/deploy/rainfall-antares.exe`, and `make windows-dist` creates the installer at `dist/rainfall-antares-0.1.0-windows-x86_64-setup.exe`.
+The build uses MSVCRT consistently and automatically prepares static libarchive, MSVCRT-based Qt, and MinGW runtime files. `make windows` creates the deployment at `build/windows-x86_64/deploy/rainfall-antares.exe`, and `make windows-dist` creates the installer at `dist/rainfall-antares-0.1.1-windows-x86_64-setup.exe`.
 
 Optional variables include `WIN_QT_PREFIX=/path/to/Qt` to use an existing MSVCRT Windows Qt installation, `SEVENZIP_WINDOWS=/path/to/7z.exe` to include 7-Zip in the deployment and installer, and `QT_VERSION`, `QT_BUILD_TAG`, `QT_REPO_BASE`, and `MSYS2_MINGW64_REPO` to override downloaded dependencies.
 

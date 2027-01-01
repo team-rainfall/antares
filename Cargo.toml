@@ -1,6 +1,6 @@
 [package]
 name = "antares-core"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "A simple archive manager with unique features."
 authors = ["Team Rainfall"]
