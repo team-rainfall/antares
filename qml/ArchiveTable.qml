@@ -17,6 +17,7 @@ Item {
     property real previewSizeLimitBytes: -1
     property bool previewVideos: true
     property var selectedPaths: []
+    readonly property var selectedPathSet: buildPathSet(selectedPaths)
     property string sortKey: "name"
     property bool sortAscending: true
     property bool treeMode: false
@@ -67,6 +68,12 @@ Item {
     ]
     property var widths: []
 
+    function buildPathSet(paths) {
+        var result = ({});
+        if (!Array.isArray(paths)) return result;
+        for (var i = 0; i < paths.length; ++i) result[paths[i]] = true;
+        return result;
+    }
     function defaultWidth(key) {
         for (var i = 0; i < allColumns.length; ++i)
             if (allColumns[i].key === key) return allColumns[i].width;
@@ -109,8 +116,14 @@ Item {
             else width = Math.max(minimum, width);
             desired.push(Math.ceil(width));
         }
+        // Measuring every row in a container with tens of thousands of files
+        // makes layout updates and mode switches extremely expensive. Sample
+        // evenly across the row list so the cost stays bounded while long
+        // names from both ends of the list are still considered.
         var rowList = rows || [];
-        for (var r = 0; r < rowList.length; ++r) {
+        var samples = Math.min(rowList.length, 256);
+        for (var sample = 0; sample < samples; ++sample) {
+            var r = samples <= 1 ? 0 : Math.floor(sample * (rowList.length - 1) / (samples - 1));
             var row = rowList[r];
             if (!row) continue;
             for (var c = 0; c < count; ++c) {
@@ -377,7 +390,7 @@ Item {
         var row = rows[index];
         if (!row) return;
         if (mouse.button === Qt.RightButton) {
-            if (selectedPaths.indexOf(row.fullPath) < 0) {
+            if (!table.selectedPathSet[row.fullPath]) {
                 anchorIndex = index;
                 currentIndex = index;
                 setSelection([row.fullPath]);
@@ -604,6 +617,8 @@ Item {
         clip: true
         focus: true
         model: table.rows
+        reuseItems: true
+        cacheBuffer: Math.round(table.rowHeight * 2)
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
@@ -622,10 +637,11 @@ Item {
             id: rowItem
             required property int index
             required property var modelData
+            readonly property bool selected: table.selectedPathSet[modelData.fullPath] === true
             width: contentPane.width
             height: table.rowHeight
             color: {
-                if (table.selectedPaths.indexOf(modelData.fullPath) >= 0) return table.highlightColor;
+                if (selected) return table.highlightColor;
                 return index % 2 === 0 ? table.baseColor : table.alternateColor;
             }
 
@@ -652,50 +668,57 @@ Item {
                             horizontalAlignment: Text.AlignHCenter
                             verticalAlignment: Text.AlignVCenter
                             text: rowItem.modelData.treeExpanded ? "▾" : "▸"
-                            color: table.selectedPaths.indexOf(rowItem.modelData.fullPath) >= 0 ? table.highlightTextColor : table.textColor
+                            color: rowItem.selected ? table.highlightTextColor : table.textColor
                             font.pointSize: Math.max(8, table.cellFontPointSize)
                         }
-                        Item {
+                        Loader {
                             id: rowIconContainer
-                            visible: cell.modelData === "name"
+                            active: cell.modelData === "name"
+                            visible: active
                             x: table.iconMargin + cell.treeOffset
                             anchors.verticalCenter: parent.verticalCenter
                             width: table.iconSize
                             height: table.iconSize
+                            sourceComponent: Component {
+                                Item {
+                                    width: table.iconSize
+                                    height: table.iconSize
 
-                            AppIcon {
-                                id: rowIcon
-                                anchors.fill: parent
-                                themeIcon: {
-                                    if (rowItem.modelData.isDir) return "folder";
-                                    var previewMap = rowItem.modelData.isVideo ? table.videoThumbnails : table.previews;
-                                    if (previewMap[rowItem.modelData.fullPath]) return "";
-                                    if (table.shellIcons[table.fileIconKey(rowItem.modelData.name)]) return "";
-                                    return "text-x-generic";
+                                    AppIcon {
+                                        id: rowIcon
+                                        anchors.fill: parent
+                                        themeIcon: {
+                                            if (rowItem.modelData.isDir) return "folder";
+                                            var previewMap = rowItem.modelData.isVideo ? table.videoThumbnails : table.previews;
+                                            if (previewMap[rowItem.modelData.fullPath]) return "";
+                                            if (table.shellIcons[table.fileIconKey(rowItem.modelData.name)]) return "";
+                                            return "text-x-generic";
+                                        }
+                                        source: {
+                                            if (rowItem.modelData.isDir) return "qrc:/icons/folder.svg";
+                                            var previewMap = rowItem.modelData.isVideo ? table.videoThumbnails : table.previews;
+                                            var previewUrl = previewMap[rowItem.modelData.fullPath];
+                                            if (previewUrl) return previewUrl;
+                                            var shellUrl = table.shellIcons[table.fileIconKey(rowItem.modelData.name)];
+                                            if (shellUrl) return shellUrl;
+                                            return "qrc:/icons/file.svg";
+                                        }
+                                        fillMode: Image.PreserveAspectFit
+                                        asynchronous: true
+                                        sourceSize.width: table.iconSize * 2; sourceSize.height: table.iconSize * 2
+                                    }
+                                    AppIcon {
+                                        visible: rowItem.modelData.isVideo === true
+                                        anchors.right: parent.right
+                                        anchors.bottom: parent.bottom
+                                        width: Math.max(10, Math.round(table.iconSize * 0.58))
+                                        height: width
+                                        themeIcon: "video-x-generic"
+                                        source: "qrc:/icons/video.svg"
+                                        sourceSize.width: width * 2
+                                        sourceSize.height: width * 2
+                                    }
                                 }
-                                source: {
-                                    if (rowItem.modelData.isDir) return "qrc:/icons/folder.svg";
-                                    var previewMap = rowItem.modelData.isVideo ? table.videoThumbnails : table.previews;
-                                    var previewUrl = previewMap[rowItem.modelData.fullPath];
-                                    if (previewUrl) return previewUrl;
-                                    var shellUrl = table.shellIcons[table.fileIconKey(rowItem.modelData.name)];
-                                    if (shellUrl) return shellUrl;
-                                    return "qrc:/icons/file.svg";
-                                }
-                                fillMode: Image.PreserveAspectFit
-                                asynchronous: true
-                                sourceSize.width: table.iconSize * 2; sourceSize.height: table.iconSize * 2
-                            }
-                            AppIcon {
-                                visible: rowItem.modelData.isVideo === true
-                                anchors.right: parent.right
-                                anchors.bottom: parent.bottom
-                                width: Math.max(10, Math.round(table.iconSize * 0.58))
-                                height: width
-                                themeIcon: "video-x-generic"
-                                source: "qrc:/icons/video.svg"
-                                sourceSize.width: width * 2
-                                sourceSize.height: width * 2
                             }
                         }
                         Text {
@@ -705,7 +728,7 @@ Item {
                             verticalAlignment: Text.AlignVCenter
                             horizontalAlignment: table.columnRightAligned(cell.modelData) ? Text.AlignRight : Text.AlignLeft
                             text: table.displayText(rowItem.modelData, cell.modelData)
-                            color: table.selectedPaths.indexOf(rowItem.modelData.fullPath) >= 0 ? table.highlightTextColor : table.textColor
+                            color: rowItem.selected ? table.highlightTextColor : table.textColor
                             elide: Text.ElideRight
                             font.pointSize: table.cellFontPointSize
                         }
@@ -722,6 +745,7 @@ Item {
                 property bool suppressClick: false
                 property bool arrowPressed: false
                 property int dragStartIndex: -1
+                property int lastDragTarget: -1
                 property real dragStartX: 0
                 property real dragStartY: 0
                 property var dragBaseSelection: []
@@ -736,6 +760,7 @@ Item {
                     dragOutStarted = false;
                     suppressClick = false;
                     arrowPressed = false;
+                    lastDragTarget = -1;
                     if (mouse.button !== Qt.LeftButton) {
                         dragStartIndex = -1;
                         return;
@@ -757,7 +782,7 @@ Item {
                     if (!dragSelecting && !dragOutStarted) {
                         if (Math.abs(point.x - dragStartX) < 4 && Math.abs(point.y - dragStartY) < 4) return;
                         suppressClick = true;
-                        if (table.selectedPaths.indexOf(rowItem.modelData.fullPath) >= 0) {
+                        if (table.selectedPathSet[rowItem.modelData.fullPath]) {
                             dragOutStarted = true;
                             table.dragOutRequested(table.selectedPaths.slice());
                             return;
@@ -768,6 +793,8 @@ Item {
                     var listPoint = mapToItem(list, mouse.x, mouse.y);
                     var target = Math.floor((listPoint.y + list.contentY) / table.rowHeight);
                     target = Math.max(0, Math.min(table.rows.length - 1, target));
+                    if (target === lastDragTarget) return;
+                    lastDragTarget = target;
                     table.selectDragRange(dragStartIndex, target, mouse.modifiers, dragBaseSelection);
                 }
                 onReleased: function(mouse) {
@@ -778,6 +805,7 @@ Item {
                     dragOutStarted = false;
                     arrowPressed = false;
                     dragStartIndex = -1;
+                    lastDragTarget = -1;
                 }
                 onClicked: function(mouse) {
                     if (mouse.button === Qt.LeftButton && arrowPressed) {

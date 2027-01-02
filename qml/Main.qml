@@ -23,6 +23,7 @@ ApplicationWindow {
     property var videoThumbnailQueue: []
     property var shellIcons: ({})
     property var selectedPaths: []
+    readonly property var selectedPathSet: buildPathSet(selectedPaths)
     property string currentPath: ""
     property string searchText: ""
     property string sortKey: "name"
@@ -118,6 +119,12 @@ ApplicationWindow {
         if (result.indexOf("name") < 0) result.unshift("name");
         if (result.length === 1 && saved.length === 0) return ["name", "type", "size", "modified"];
         return result.length > 1 || saved.indexOf("name") >= 0 ? result : ["name", "type", "size", "modified"];
+    }
+    function buildPathSet(paths) {
+        var result = ({});
+        if (!Array.isArray(paths)) return result;
+        for (var i = 0; i < paths.length; ++i) result[paths[i]] = true;
+        return result;
     }
     function parseColumnWidths(text) {
         try {
@@ -580,21 +587,29 @@ ApplicationWindow {
         return rows;
     }
     function selectedItems() {
+        if (!selectedPaths || selectedPaths.length === 0) return [];
         var items = [];
+        var selected = selectedPathSet;
         for (var i = 0; i < rows.length; ++i) {
-            if (selectedPaths.indexOf(rows[i].fullPath) >= 0) items.push(rows[i].entry);
+            if (selected[rows[i].fullPath]) items.push(rows[i].entry);
         }
         return items;
     }
     function selectedRows() {
+        if (!selectedPaths || selectedPaths.length === 0) return [];
         var items = [];
+        var selected = selectedPathSet;
         for (var i = 0; i < rows.length; ++i)
-            if (selectedPaths.indexOf(rows[i].fullPath) >= 0) items.push(rows[i]);
+            if (selected[rows[i].fullPath]) items.push(rows[i]);
         return items;
     }
     function firstSelectedRow() {
-        var selected = selectedRows();
-        return selected.length > 0 ? selected[0] : null;
+        if (!selectedPaths || selectedPaths.length === 0) return null;
+        var selected = selectedPathSet;
+        for (var i = 0; i < rows.length; ++i) {
+            if (selected[rows[i].fullPath]) return rows[i];
+        }
+        return null;
     }
     function iconForRow(row, previewsMap, thumbnailsMap) {
         if (!row) return "qrc:/icons/file.svg";
@@ -1604,7 +1619,16 @@ ApplicationWindow {
                         Layout.maximumWidth: 240
                         placeholderText: I18n.t("main.search_current_folder")
                         selectByMouse: true
-                        onTextChanged: root.searchText = text
+                        onTextChanged: {
+                            if (root.entries.length < 2000) root.searchText = text;
+                            else searchTimer.restart();
+                        }
+                    }
+                    Timer {
+                        id: searchTimer
+                        interval: 120
+                        repeat: false
+                        onTriggered: root.searchText = searchField.text
                     }
                 }
 
