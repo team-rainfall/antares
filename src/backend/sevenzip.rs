@@ -48,6 +48,7 @@ pub(in crate::archive) fn seven_zip(
     limit: i64,
     password: &str,
     working_directory: Option<&Path>,
+    job: Option<&Job>,
 ) -> AResult<Vec<u8>> {
     seven_zip_ex(
         arguments,
@@ -55,9 +56,48 @@ pub(in crate::archive) fn seven_zip(
         limit,
         password,
         working_directory,
-        None,
+        job,
         false,
     )
+}
+
+fn update_progress_from_output(
+    job: Option<&Job>,
+    pending: &mut Vec<u8>,
+    chunk: &[u8],
+    max_percent: &mut i64,
+) {
+    pending.extend_from_slice(chunk);
+    if pending.len() > 8192 {
+        let excess = pending.len() - 8192;
+        pending.drain(..excess);
+    }
+    let mut index = 0;
+    while index < pending.len() {
+        if pending[index] != b'%' {
+            index += 1;
+            continue;
+        }
+        let mut begin = index;
+        while begin > 0 && pending[begin - 1].is_ascii_digit() && index - begin < 3 {
+            begin -= 1;
+        }
+        let complete_token = begin < index
+            && (begin == 0 || !pending[begin - 1].is_ascii_digit());
+        if complete_token {
+            if let Ok(text) = std::str::from_utf8(&pending[begin..index]) {
+                if let Ok(percent) = text.parse::<i64>() {
+                    if percent <= 100 && percent > *max_percent {
+                        *max_percent = percent;
+                        if let Some(job) = job {
+                            job.set_percent(percent);
+                        }
+                    }
+                }
+            }
+        }
+        index += 1;
+    }
 }
 
 fn seven_zip_ex(
@@ -70,6 +110,7 @@ fn seven_zip_ex(
     allow_crc_errors: bool,
 ) -> AResult<Vec<u8>> {
     let collecting = output.is_none();
+    let track_progress = job.is_some() && arguments.iter().any(|argument| argument == "-bsp1");
     let program = find_seven_zip()
         .ok_or_else(|| ArchiveError::unavailable("archive.this_operation_requires_7_zip_7z"))?;
     let mut command = Command::new(program);
@@ -103,6 +144,8 @@ fn seven_zip_ex(
 
     let mut stdout = child.stdout.take().expect("piped stdout");
     let mut collected: Vec<u8> = Vec::new();
+    let mut progress_scan: Vec<u8> = Vec::new();
+    let mut max_percent: i64 = -1;
     let mut written: i64 = 0;
     let mut failure: Option<ArchiveError> = None;
     let mut buffer = [0u8; 64 * 1024];
@@ -120,6 +163,9 @@ fn seven_zip_ex(
                 break;
             }
         };
+        if track_progress && collecting {
+            update_progress_from_output(job, &mut progress_scan, &buffer[..count], &mut max_percent);
+        }
         if let Some(writer) = output.as_deref_mut() {
             written += count as i64;
             if limit >= 0 && written > limit {
@@ -181,6 +227,11 @@ fn seven_zip_ex(
         } else {
             detail
         });
+    }
+    if track_progress {
+        if let Some(job) = job {
+            job.set_percent(100);
+        }
     }
     Ok(collected)
 }
@@ -401,6 +452,7 @@ fn create_with_sevenzip(
     level: Option<i32>,
     password: &str,
     hidden: bool,
+    job: Option<&Job>,
 ) -> AResult<()> {
     if roots.is_empty() {
         return Err(ArchiveError::unsupported(
@@ -429,6 +481,9 @@ fn create_with_sevenzip(
             arguments.push(format!("-mx={level}"));
         }
     }
+    if job.is_some() {
+        arguments.push("-bsp1".into());
+    }
     if !password.is_empty() {
         arguments.push("-p".into());
         if container == "zip" {
@@ -447,9 +502,25 @@ fn create_with_sevenzip(
     }
     arguments.push("--".into());
     arguments.push(raw_path.clone());
-    seven_zip(&arguments, None, -1, password, Some(&input_directory))?;
+    seven_zip_ex(
+        &arguments,
+        None,
+        -1,
+        password,
+        Some(&input_directory),
+        job,
+        false,
+    )?;
     if format != container {
-        write_archive_file(output_path, true, format, container, &raw_path, level)?;
+        write_archive_file(
+            output_path,
+            true,
+            format,
+            container,
+            &raw_path,
+            level,
+            job,
+        )?;
     }
     Ok(())
 }
@@ -470,6 +541,7 @@ pub(super) fn verify_encrypted(listing: &Listing, entry: &Value, password: &str)
         None,
         -1,
         password,
+        None,
         None,
     )?;
     Ok(())
@@ -498,6 +570,7 @@ impl Backend for Cli {
             c.level,
             c.password,
             c.hidden,
+            c.job,
         ))
     }
     fn extract(

@@ -27,6 +27,9 @@ fn open(path: &str, password: &str) -> AResult<Reader> {
 }
 
 fn create(c: &Create<'_>) -> AResult<()> {
+    if c.job.is_some_and(Job::is_cancelled) {
+        return cancelled();
+    }
     let level = c.level.unwrap_or(5);
     let options = FreeArcOptions {
         compression: if level == 0 { "storing" } else { "lzma" }.into(),
@@ -37,12 +40,24 @@ fn create(c: &Create<'_>) -> AResult<()> {
     let file = File::create(c.output).map_err(archive_io_error)?;
     let mut writer = FreeArcWriter::new(file, options).map_err(error)?;
     for entry in c.entries {
+        if c.job.is_some_and(Job::is_cancelled) {
+            return cancelled();
+        }
+        let full_path = str_field(entry, "fullPath");
+        if let Some(job) = c.job {
+            job.set_label(&full_path);
+        }
         writer
-            .add_path(
-                Path::new(&str_field(entry, "source")),
-                &str_field(entry, "fullPath"),
-            )
+            .add_path(Path::new(&str_field(entry, "source")), &full_path)
             .map_err(error)?;
+        if !item_is_dir(entry) {
+            if let Some(job) = c.job {
+                job.add_done(i64_field(entry, "size").max(0));
+            }
+        }
+    }
+    if c.job.is_some_and(Job::is_cancelled) {
+        return cancelled();
     }
     writer.finish().map_err(error)?;
     Ok(())

@@ -50,6 +50,9 @@ fn string(s: &str) -> AResult<CString> {
 }
 
 fn zip_create(c: &Create<'_>) -> AResult<()> {
+    if c.job.is_some_and(Job::is_cancelled) {
+        return cancelled();
+    }
     let path = string(c.output)?;
     let mut strings = Vec::new();
     for item in c.entries {
@@ -86,6 +89,12 @@ fn zip_create(c: &Create<'_>) -> AResult<()> {
     } != 0
     {
         return fail("main.could_not_write_the_archive");
+    }
+    if c.job.is_some_and(Job::is_cancelled) {
+        return cancelled();
+    }
+    if let Some(job) = c.job {
+        job.set_percent(100);
     }
     Ok(())
 }
@@ -236,12 +245,15 @@ impl Backend for Pigzpp {
                 let encoder = scope.spawn(move || unsafe {
                     antares_pigzpp(raw(&reader), raw(&output), level, threads() as i32, 0)
                 });
-                let result = tar::write_tar_contents(&mut writer, c.entries);
+                let result = tar::write_tar_contents(&mut writer, c.entries, c.job);
                 drop(writer);
                 let status = encoder.join();
                 result?;
                 if !matches!(status, Ok(0)) {
                     return fail("main.could_not_write_the_archive");
+                }
+                if let Some(job) = c.job {
+                    job.set_percent(100);
                 }
                 Ok(())
             })

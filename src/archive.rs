@@ -352,6 +352,25 @@ impl Drop for TempDir {
     }
 }
 
+fn copy_file_with_job(source: &Path, destination: &Path, job: Option<&Job>) -> AResult<()> {
+    let mut input = File::open(source).map_err(archive_io_error)?;
+    let mut output = File::create(destination).map_err(archive_io_error)?;
+    let mut buffer = [0u8; 128 * 1024];
+    loop {
+        if job.is_some_and(Job::is_cancelled) {
+            return cancelled();
+        }
+        let count = input.read(&mut buffer).map_err(archive_io_error)?;
+        if count == 0 {
+            break;
+        }
+        output
+            .write_all(&buffer[..count])
+            .map_err(archive_io_error)?;
+    }
+    Ok(())
+}
+
 fn write_file<F>(path: &str, write: F) -> AResult<()>
 where
     F: FnOnce(&mut File) -> AResult<()>,
@@ -731,14 +750,20 @@ fn mode_string_from_unix(mode: u32, directory: bool) -> String {
     result
 }
 
-fn collect_entries_from_roots(roots: &[(String, String, bool)]) -> Vec<Value> {
+fn collect_entries_from_roots(
+    roots: &[(String, String, bool)],
+    job: Option<&Job>,
+) -> AResult<Vec<Value>> {
     let mut entries = Vec::new();
     for (index, (_, absolute, _)) in roots.iter().enumerate() {
+        if job.is_some_and(Job::is_cancelled) {
+            return cancelled();
+        }
         let path = Path::new(absolute);
         let name = file_name(absolute);
-        collect_source(&mut entries, path, &name, index as i64);
+        collect_source(&mut entries, path, &name, index as i64, job)?;
     }
-    entries
+    Ok(entries)
 }
 
 fn entry_mtime_seconds(entry: &Value) -> i64 {
@@ -1196,7 +1221,16 @@ fn verify_password(listing: &Listing, password: &str) -> AResult<()> {
     Ok(())
 }
 
-fn collect_source(additions: &mut Vec<Value>, source: &Path, path: &str, group: i64) {
+fn collect_source(
+    additions: &mut Vec<Value>,
+    source: &Path,
+    path: &str,
+    group: i64,
+    job: Option<&Job>,
+) -> AResult<()> {
+    if job.is_some_and(Job::is_cancelled) {
+        return cancelled();
+    }
     let metadata = fs::metadata(source).ok();
     let directory = metadata.as_ref().map(|m| m.is_dir()).unwrap_or(false);
     let size = metadata.as_ref().map(|m| m.len() as i64).unwrap_or(0);
@@ -1215,7 +1249,7 @@ fn collect_source(additions: &mut Vec<Value>, source: &Path, path: &str, group: 
     }
     additions.push(incoming);
     if !directory {
-        return;
+        return Ok(());
     }
 
     let mut children: Vec<PathBuf> = Vec::new();
@@ -1240,11 +1274,12 @@ fn collect_source(additions: &mut Vec<Value>, source: &Path, path: &str, group: 
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
         let child_path = format!("{path}/{name}");
-        collect_source(additions, &child, &child_path, group);
+        collect_source(additions, &child, &child_path, group, job)?;
     }
+    Ok(())
 }
 
-fn plan_add(listing: &Listing, request: &Value) -> AResult<Vec<Value>> {
+fn plan_add(listing: &Listing, request: &Value, job: Option<&Job>) -> AResult<Vec<Value>> {
     let mut additions: Vec<Value> = Vec::new();
     let archive = canonical_path(&listing.source);
     let workspace = canonical_path(&std::env::temp_dir().to_string_lossy());
@@ -1257,6 +1292,9 @@ fn plan_add(listing: &Listing, request: &Value) -> AResult<Vec<Value>> {
     let mut sources: BTreeSet<String> = BTreeSet::new();
 
     for (group_index, value) in paths.iter().enumerate() {
+        if job.is_some_and(Job::is_cancelled) {
+            return cancelled();
+        }
         let raw_path = value.as_str().unwrap_or("").to_string();
         let source = absolute_lexical(&raw_path);
         let resolved = canonical_path(&raw_path);
@@ -1292,7 +1330,8 @@ fn plan_add(listing: &Listing, request: &Value) -> AResult<Vec<Value>> {
             Path::new(&source),
             &target,
             group_index as i64,
-        );
+            job,
+        )?;
     }
     if additions.is_empty() {
         return fail("archive.there_are_no_files_to_add");
@@ -1318,9 +1357,13 @@ fn edit_archive(
     request: &Value,
     password: &str,
     added_count: &mut usize,
+    job: Option<&Job>,
 ) -> AResult<Listing> {
     if !can_edit(listing) {
         return fail("archive.this_archive_can_only_be_browsed_and_extracted");
+    }
+    if job.is_some_and(Job::is_cancelled) {
+        return cancelled();
     }
     verify_password(listing, password)?;
 
@@ -1342,7 +1385,8 @@ fn edit_archive(
     };
     let workspace = TempDir::create_in(&parent_path, ".antares-edit-")?;
     let staged = join_path(&workspace.path_string(), &file_name(&original_path));
-    fs::copy(&original_path, &staged).map_err(|error| ArchiveError::new(error.to_string()))?;
+    copy_file_with_job(Path::new(&original_path), Path::new(&staged), job)?;
+    let _ = fs::set_permissions(&staged, original_meta.permissions());
 
     let operation = str_field(request, "operation");
     let items = request
@@ -1357,8 +1401,11 @@ fn edit_archive(
         let directory = str_field(request, "directory");
         let approvals = request.get("approvals").and_then(Value::as_object).cloned();
         let mut plan = AdditionPlan::new(&listing.entries);
-        let candidates = plan_add(listing, request)?;
+        let candidates = plan_add(listing, request, job)?;
         for incoming in &candidates {
+            if job.is_some_and(Job::is_cancelled) {
+                return cancelled();
+            }
             if plan.is_skipped(incoming) {
                 continue;
             }
@@ -1390,8 +1437,12 @@ fn edit_archive(
 
         let mut paths: Vec<String> = Vec::new();
         let mut roots: BTreeSet<String> = BTreeSet::new();
+        let mut add_total: i64 = 0;
         let working_string = working_directory.to_string_lossy().into_owned();
         for (key, item) in plan.accepted.iter() {
+            if job.is_some_and(Job::is_cancelled) {
+                return cancelled();
+            }
             let local = target_path(&working_string, key)?;
             if item_is_dir(item) {
                 if fs::create_dir_all(&local).is_err() {
@@ -1407,6 +1458,7 @@ fn edit_archive(
                 if link_file(&source, &local).is_err() {
                     return fail("archive.could_not_read_the_file_to_add");
                 }
+                add_total = add_total.saturating_add(i64_field(item, "size").max(0));
             }
 
             let relative = if directory.is_empty() {
@@ -1436,12 +1488,15 @@ fn edit_archive(
         }
         if !plan.replacements.is_empty() {
             let mut remove: Vec<String> = vec!["d".into(), "-spd".into(), "-ssc".into()];
+            if job.is_some() {
+                remove.push("-bsp1".into());
+            }
             for item in plan.replacements.values() {
                 remove.push(format!("-i!{}", stored_directory_path(item)));
             }
             remove.push("--".into());
             remove.push(staged.clone());
-            seven_zip(&remove, None, -1, password, None)?;
+            seven_zip(&remove, None, -1, password, None, job)?;
         }
         let mut arguments: Vec<String> = vec![
             "a".into(),
@@ -1451,6 +1506,9 @@ fn edit_archive(
             "-spd".into(),
             "-ssc".into(),
         ];
+        if job.is_some() {
+            arguments.push("-bsp1".into());
+        }
         if !password.is_empty() {
             arguments.push("-p".into());
             if listing.type_ == "zip" {
@@ -1463,7 +1521,11 @@ fn edit_archive(
         arguments.extend(paths);
         arguments.push("--".into());
         arguments.push(staged.clone());
-        seven_zip(&arguments, None, -1, password, Some(&working_directory))?;
+        if let Some(job) = job {
+            job.reset_done();
+            job.set_total(add_total);
+        }
+        seven_zip(&arguments, None, -1, password, Some(&working_directory), job)?;
     } else {
         if items.is_empty() {
             return fail("archive.the_selected_archive_item_could_not_be_found");
@@ -1493,6 +1555,9 @@ fn edit_archive(
             if operation == "rename" { "rn" } else { "d" }.to_string(),
             "-spd".to_string(),
         ];
+        if job.is_some() {
+            arguments.push("-bsp1".into());
+        }
         let mut renames: Vec<String> = Vec::new();
         for (index, item) in items.iter().enumerate() {
             let path = str_field(item, "fullPath");
@@ -1538,10 +1603,16 @@ fn edit_archive(
         arguments.push("--".into());
         arguments.push(staged.clone());
         arguments.extend(renames);
-        seven_zip(&arguments, None, -1, password, None)?;
+        seven_zip(&arguments, None, -1, password, None, job)?;
     }
 
-    let updated = list_archive(&staged, password, None)?;
+    if job.is_some_and(Job::is_cancelled) {
+        return cancelled();
+    }
+    let updated = list_archive(&staged, password, job)?;
+    if job.is_some_and(Job::is_cancelled) {
+        return cancelled();
+    }
     let current =
         fs::metadata(&original_path).map_err(|error| ArchiveError::new(error.to_string()))?;
     if current.len() != source_size || current.modified().ok() != source_time {
@@ -1601,7 +1672,7 @@ fn prepare_create_roots(
     Ok(roots)
 }
 
-fn create_archive(path: &str, request: &Value) -> AResult<Value> {
+fn create_archive(path: &str, request: &Value, job: Option<&Job>) -> AResult<Value> {
     let format = str_field(request, "format");
     let choice = CREATE_FORMATS
         .iter()
@@ -1644,8 +1715,18 @@ fn create_archive(path: &str, request: &Value) -> AResult<Value> {
     let entries = if roots.is_empty() {
         Vec::new()
     } else {
-        collect_entries_from_roots(&roots)
+        collect_entries_from_roots(&roots, job)?
     };
+    let create_total = entries
+        .iter()
+        .filter(|entry| !item_is_dir(entry))
+        .fold(0i64, |total, entry| {
+            total.saturating_add(i64_field(entry, "size").max(0))
+        });
+    if let Some(job) = job {
+        job.reset_done();
+        job.set_total(create_total);
+    }
     let create = backend::Create {
         output: &output_path,
         workspace: workspace.path(),
@@ -1656,12 +1737,16 @@ fn create_archive(path: &str, request: &Value) -> AResult<Value> {
         level,
         password: &password,
         hidden,
+        job,
     };
     let current_behavior = behavior();
     let backends = current_behavior.enabled_backends();
     let mut errors: Vec<ArchiveError> = Vec::new();
     let mut created = false;
     for kind in backends {
+        if job.is_some_and(Job::is_cancelled) {
+            return cancelled();
+        }
         let Some(result) = kind.driver().create(&create) else {
             continue;
         };
@@ -1678,6 +1763,10 @@ fn create_archive(path: &str, request: &Value) -> AResult<Value> {
                     return Err(error);
                 }
                 errors.push(error);
+                if let Some(job) = job {
+                    job.reset_done();
+                    job.set_total(create_total);
+                }
             }
         }
     }
@@ -1704,10 +1793,28 @@ fn create_archive(path: &str, request: &Value) -> AResult<Value> {
         return fail("wizard.add_at_least_one_file_to_create_an_encrypted_arc");
     }
     verify_password(&listing, &password)?;
+    if job.is_some_and(Job::is_cancelled) {
+        return cancelled();
+    }
+    if let Some(job) = job {
+        job.set_percent(100);
+    }
     write_file(path, |output| {
         let mut input =
             File::open(&output_path).map_err(|error| ArchiveError::new(error.to_string()))?;
-        std::io::copy(&mut input, output).map_err(|error| ArchiveError::new(error.to_string()))?;
+        let mut buffer = [0u8; 128 * 1024];
+        loop {
+            if job.is_some_and(Job::is_cancelled) {
+                return cancelled();
+            }
+            let count = input.read(&mut buffer).map_err(archive_io_error)?;
+            if count == 0 {
+                break;
+            }
+            output
+                .write_all(&buffer[..count])
+                .map_err(archive_io_error)?;
+        }
         Ok(())
     })?;
     Ok(browse(&listing))
@@ -1990,7 +2097,7 @@ fn run_inner(request: &Value, job: Option<&Job>) -> AResult<Value> {
     }
     let path = absolute_lexical(&str_field(request, "archive"));
     if operation == "create" {
-        return create_archive(&path, request);
+        return create_archive(&path, request, job);
     }
 
     let password = str_field(request, "password");
@@ -2004,7 +2111,7 @@ fn run_inner(request: &Value, job: Option<&Job>) -> AResult<Value> {
             if !can_edit(&listing) {
                 return fail("archive.this_archive_can_only_be_browsed_and_extracted");
             }
-            let candidates = plan_add(&listing, request)?;
+            let candidates = plan_add(&listing, request, job)?;
             let mut response = Map::new();
             response.insert("candidates".to_string(), Value::Array(candidates));
             response.insert("entries".to_string(), Value::Array(listing.entries.clone()));
@@ -2012,7 +2119,7 @@ fn run_inner(request: &Value, job: Option<&Job>) -> AResult<Value> {
         }
         "add" | "rename" | "delete" => {
             let mut added_count = 0usize;
-            let edited = edit_archive(&listing, request, &password, &mut added_count)?;
+            let edited = edit_archive(&listing, request, &password, &mut added_count, job)?;
             let mut result = browse(&edited);
             if operation == "add" {
                 if let Value::Object(ref mut map) = result {
@@ -2123,6 +2230,11 @@ pub fn run_json_with_progress(request: &str, token: &str) -> String {
         None
     } else {
         let title = match value.get("operation").and_then(Value::as_str).unwrap_or("") {
+            "create" => "main.creating_archive_ellipsis",
+            "plan-add" => "main.checking_for_name_conflicts_ellipsis",
+            "add" => "main.adding_files_ellipsis",
+            "rename" => "main.renaming_ellipsis",
+            "delete" => "main.deleting_ellipsis",
             "extract" => "main.extracting_ellipsis",
             "stage" => "main.decompressing_ellipsis",
             "properties" => "main.reading_properties_ellipsis",
@@ -2305,6 +2417,95 @@ mod tests {
                 BackendKind::SevenZip,
             ]
         );
+    }
+
+    #[test]
+    fn creation_reports_progress_and_honors_cancellation() {
+        let workspace = TempDir::create_temp("antares-create-progress-").unwrap();
+        let source = workspace.path().join("payload.bin");
+        let payload = vec![0u8; 512 * 1024];
+        fs::write(&source, payload).unwrap();
+        let archive = workspace.path().join("created.zip");
+
+        let token = "unit-create-progress";
+        let job = progress::register(token, "main.creating_archive_ellipsis");
+        let request = json!({
+            "operation": "create",
+            "archive": archive.to_string_lossy(),
+            "format": "zip",
+            "paths": [source.to_string_lossy()],
+            "compressionLevel": 0
+        });
+        let result = create_archive(archive.to_string_lossy().as_ref(), &request, Some(&job));
+        assert!(result.is_ok(), "{result:?}");
+        let state: Value = serde_json::from_str(&progress::progress_json(token)).unwrap();
+        assert_eq!(state["found"], true);
+        assert!(state["total"].as_i64().unwrap_or(0) > 0);
+        assert_eq!(state["done"], state["total"]);
+        progress::unregister(token);
+
+        let cancelled_archive = workspace.path().join("cancelled.zip");
+        let cancel_token = "unit-create-cancel";
+        let cancel_job = progress::register(cancel_token, "main.creating_archive_ellipsis");
+        progress::cancel(cancel_token);
+        let request = json!({
+            "operation": "create",
+            "archive": cancelled_archive.to_string_lossy(),
+            "format": "zip",
+            "paths": [source.to_string_lossy()]
+        });
+        let response = response_value(create_archive(
+            cancelled_archive.to_string_lossy().as_ref(),
+            &request,
+            Some(&cancel_job),
+        ));
+        assert_eq!(response["cancelled"], true, "{response}");
+        assert!(!cancelled_archive.exists());
+        progress::unregister(cancel_token);
+    }
+
+    #[test]
+    fn editing_reports_progress_and_honors_cancellation() {
+        let workspace = TempDir::create_temp("antares-edit-progress-").unwrap();
+        let source = workspace.path().join("incoming.bin");
+        fs::write(&source, vec![b'Q'; 512 * 1024]).unwrap();
+        let archive = workspace.path().join("edited.zip");
+        let archive_string = archive.to_string_lossy().into_owned();
+        let create_request = json!({
+            "operation": "create",
+            "archive": archive_string,
+            "format": "zip",
+            "paths": []
+        });
+        create_archive(&archive_string, &create_request, None).unwrap();
+        let listing = list_archive(&archive_string, "", None).unwrap();
+        let request = json!({
+            "operation": "add",
+            "archive": archive_string,
+            "directory": "",
+            "paths": [source.to_string_lossy()],
+            "approvals": {}
+        });
+        let token = "unit-edit-progress";
+        let job = progress::register(token, "main.adding_files_ellipsis");
+        let mut added = 0usize;
+        let result = edit_archive(&listing, &request, "", &mut added, Some(&job));
+        assert!(result.is_ok(), "{}", result.err().map(|error| error.message).unwrap_or_default());
+        assert_eq!(added, 1);
+        let state: Value = serde_json::from_str(&progress::progress_json(token)).unwrap();
+        assert!(state["total"].as_i64().unwrap_or(0) > 0);
+        assert_eq!(state["done"], state["total"]);
+        progress::unregister(token);
+
+        let cancel_token = "unit-edit-cancel";
+        let cancel_job = progress::register(cancel_token, "main.adding_files_ellipsis");
+        progress::cancel(cancel_token);
+        let mut added = 0usize;
+        let error = edit_archive(&listing, &request, "", &mut added, Some(&cancel_job))
+            .err()
+            .expect("cancelled edit must fail");
+        assert!(error.cancelled);
+        progress::unregister(cancel_token);
     }
 
     #[test]

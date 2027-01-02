@@ -49,6 +49,15 @@ impl Job {
         }
     }
 
+    pub fn set_percent(&self, percent: i64) {
+        let total = self.total.load(Ordering::Relaxed);
+        if total > 0 {
+            let percent = percent.clamp(0, 100);
+            self.done
+                .store(total.saturating_mul(percent) / 100, Ordering::Relaxed);
+        }
+    }
+
     pub fn set_label(&self, label: &str) {
         if let Ok(mut current) = self.label.lock() {
             *current = label.to_string();
@@ -184,6 +193,10 @@ mod tests {
         assert_eq!(state["found"], true);
         assert_eq!(state["done"], 25);
         assert_eq!(state["total"], 100);
+        job.set_percent(60);
+        let state: serde_json::Value =
+            serde_json::from_str(&progress_json(token)).unwrap();
+        assert_eq!(state["done"], 60);
         assert_eq!(state["cancelled"], false);
         cancel(token);
         let state: serde_json::Value =

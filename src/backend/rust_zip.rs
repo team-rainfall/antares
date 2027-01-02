@@ -588,7 +588,12 @@ fn list_rust_zip(path: &str, job: Option<&Job>) -> AResult<Listing> {
     Ok(result)
 }
 
-fn create_rust_zip(path: &str, entries: &[Value], level: Option<i32>) -> AResult<()> {
+fn create_rust_zip(
+    path: &str,
+    entries: &[Value],
+    level: Option<i32>,
+    job: Option<&Job>,
+) -> AResult<()> {
     let file = File::create(path).map_err(|error| ArchiveError::new(error.to_string()))?;
     let mut writer = zip::ZipWriter::new(file);
     let stored = level == Some(0);
@@ -598,9 +603,15 @@ fn create_rust_zip(path: &str, entries: &[Value], level: Option<i32>) -> AResult
         zip::CompressionMethod::Deflated
     };
     for entry in entries {
+        if job.is_some_and(Job::is_cancelled) {
+            return cancelled();
+        }
         let full_path = str_field(entry, "fullPath");
         if full_path.is_empty() {
             continue;
+        }
+        if let Some(job) = job {
+            job.set_label(&full_path);
         }
         let options = zip::write::SimpleFileOptions::default()
             .compression_method(compression)
@@ -621,8 +632,11 @@ fn create_rust_zip(path: &str, entries: &[Value], level: Option<i32>) -> AResult
         let source = str_field(entry, "source");
         let mut input =
             File::open(&source).map_err(|error| ArchiveError::new(error.to_string()))?;
-        std::io::copy(&mut input, &mut writer)
-            .map_err(|error| ArchiveError::new(error.to_string()))?;
+        std::io::copy(&mut input, &mut JobWriter { inner: &mut writer, job })
+            .map_err(archive_io_error)?;
+    }
+    if job.is_some_and(Job::is_cancelled) {
+        return cancelled();
     }
     writer
         .finish()
@@ -779,7 +793,8 @@ impl Backend for RustZip {
         list_rust_zip(path, job)
     }
     fn create(&self, c: &Create<'_>) -> Option<AResult<()>> {
-        (!c.encrypted() && c.format == "zip").then(|| create_rust_zip(c.output, c.entries, c.level))
+        (!c.encrypted() && c.format == "zip")
+            .then(|| create_rust_zip(c.output, c.entries, c.level, c.job))
     }
     fn extract(
         &self,

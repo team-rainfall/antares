@@ -97,12 +97,18 @@ fn write_archive(c: &Create<'_>) -> AResult<()> {
         let level = c.level.unwrap_or(5).clamp(0, 9);
         let compression = (level > 0).then_some(level as u8);
         for entry in c.entries {
+            if c.job.is_some_and(Job::is_cancelled) {
+                return cancelled();
+            }
             if item_is_dir(entry) {
                 continue;
             }
             let full_path = normalize(&str_field(entry, "fullPath"));
             if full_path.is_empty() {
                 continue;
+            }
+            if let Some(job) = c.job {
+                job.set_label(&full_path);
             }
             let source = str_field(entry, "source");
             // XP3 archives conventionally use backslashes, independent of host OS.
@@ -121,6 +127,9 @@ fn write_archive(c: &Create<'_>) -> AResult<()> {
                 .map_err(archive_io_error)?;
             let mut buffer = [0u8; 64 * 1024];
             loop {
+                if c.job.is_some_and(Job::is_cancelled) {
+                    return cancelled();
+                }
                 let count = input
                     .read(&mut buffer)
                     .await
@@ -132,8 +141,14 @@ fn write_archive(c: &Create<'_>) -> AResult<()> {
                     .write_all(&buffer[..count])
                     .await
                     .map_err(archive_io_error)?;
+                if let Some(job) = c.job {
+                    job.add_done(count as i64);
+                }
             }
             output.finish().await.map_err(archive_io_error)?;
+        }
+        if c.job.is_some_and(Job::is_cancelled) {
+            return cancelled();
         }
         let mut output = writer
             .finish(compression)

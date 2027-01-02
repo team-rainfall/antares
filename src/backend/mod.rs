@@ -90,6 +90,7 @@ pub(super) struct Create<'a> {
     pub level: Option<i32>,
     pub password: &'a str,
     pub hidden: bool,
+    pub job: Option<&'a Job>,
 }
 impl Create<'_> {
     fn encrypted(&self) -> bool {

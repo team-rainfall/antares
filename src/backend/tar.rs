@@ -469,11 +469,18 @@ fn write_tar_header<W: Write + ?Sized>(
 pub(super) fn write_tar_contents<W: Write + ?Sized>(
     writer: &mut W,
     entries: &[Value],
+    job: Option<&Job>,
 ) -> AResult<()> {
     for entry in entries {
+        if job.is_some_and(Job::is_cancelled) {
+            return cancelled();
+        }
         let full_path = str_field(entry, "fullPath");
         if full_path.is_empty() {
             continue;
+        }
+        if let Some(job) = job {
+            job.set_label(&full_path);
         }
         let directory = item_is_dir(entry);
         let mtime = entry_mtime_seconds(entry);
@@ -488,6 +495,9 @@ pub(super) fn write_tar_contents<W: Write + ?Sized>(
             let mut buffer = [0u8; 64 * 1024];
             let mut total = 0u64;
             loop {
+                if job.is_some_and(Job::is_cancelled) {
+                    return cancelled();
+                }
                 let count = input
                     .read(&mut buffer)
                     .map_err(|error| ArchiveError::new(error.to_string()))?;
@@ -498,6 +508,9 @@ pub(super) fn write_tar_contents<W: Write + ?Sized>(
                     .write_all(&buffer[..count])
                     .map_err(|error| ArchiveError::new(error.to_string()))?;
                 total += count as u64;
+                if let Some(job) = job {
+                    job.add_done(count as i64);
+                }
             }
             if total != size {
                 return fail("archive.could_not_read_the_file_to_add");
@@ -511,6 +524,9 @@ pub(super) fn write_tar_contents<W: Write + ?Sized>(
             }
         }
     }
+    if job.is_some_and(Job::is_cancelled) {
+        return cancelled();
+    }
     let zeros = [0u8; 1024];
     writer
         .write_all(&zeros)
@@ -518,18 +534,30 @@ pub(super) fn write_tar_contents<W: Write + ?Sized>(
     Ok(())
 }
 
-fn create_rust_tar(path: &str, gzip: bool, entries: &[Value], level: Option<i32>) -> AResult<()> {
+fn create_rust_tar(
+    path: &str,
+    gzip: bool,
+    entries: &[Value],
+    level: Option<i32>,
+    job: Option<&Job>,
+) -> AResult<()> {
     let file = File::create(path).map_err(|error| ArchiveError::new(error.to_string()))?;
     if gzip {
         let compression = flate2::Compression::new(level.unwrap_or(6).clamp(0, 9) as u32);
         let mut encoder = flate2::write::GzEncoder::new(file, compression);
-        write_tar_contents(&mut encoder, entries)?;
+        write_tar_contents(&mut encoder, entries, job)?;
+        if job.is_some_and(Job::is_cancelled) {
+            return cancelled();
+        }
         encoder
             .finish()
             .map_err(|error| ArchiveError::new(error.to_string()))?;
     } else {
         let mut writer = std::io::BufWriter::new(file);
-        write_tar_contents(&mut writer, entries)?;
+        write_tar_contents(&mut writer, entries, job)?;
+        if job.is_some_and(Job::is_cancelled) {
+            return cancelled();
+        }
         writer
             .flush()
             .map_err(|error| ArchiveError::new(error.to_string()))?;
@@ -543,8 +571,15 @@ impl Backend for Tar {
         list_rust_tar(path, job)
     }
     fn create(&self, c: &Create<'_>) -> Option<AResult<()>> {
-        (!c.encrypted() && matches!(c.format, "tar" | "tar.gz"))
-            .then(|| create_rust_tar(c.output, c.format == "tar.gz", c.entries, c.level))
+        (!c.encrypted() && matches!(c.format, "tar" | "tar.gz")).then(|| {
+            create_rust_tar(
+                c.output,
+                c.format == "tar.gz",
+                c.entries,
+                c.level,
+                c.job,
+            )
+        })
     }
     fn extract(
         &self,

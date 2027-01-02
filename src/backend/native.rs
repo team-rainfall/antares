@@ -315,6 +315,7 @@ pub(super) fn write_archive_file(
     container: &str,
     fresh: &str,
     level: Option<i32>,
+    job: Option<&Job>,
 ) -> AResult<()> {
     let writer = Writer::new()?;
     let handle = writer.handle;
@@ -392,6 +393,10 @@ pub(super) fn write_archive_file(
                 .metadata()
                 .map(|metadata| metadata.len() as i64)
                 .unwrap_or(0);
+            if let Some(job) = job {
+                job.reset_done();
+                job.set_total(size);
+            }
             let entry = sys::archive_entry_new();
             if entry.is_null() {
                 return fail("main.could_not_write_the_archive");
@@ -406,6 +411,9 @@ pub(super) fn write_archive_file(
 
             let mut buffer = [0u8; 128 * 1024];
             loop {
+                if job.is_some_and(Job::is_cancelled) {
+                    return cancelled();
+                }
                 let count = input
                     .read(&mut buffer)
                     .map_err(|error| ArchiveError::new(error.to_string()))?;
@@ -417,6 +425,9 @@ pub(super) fn write_archive_file(
                 if written != count as isize {
                     let detail = ptr_to_string(sys::archive_error_string(handle));
                     return fail(detail);
+                }
+                if let Some(job) = job {
+                    job.add_done(count as i64);
                 }
             }
         }
@@ -737,6 +748,7 @@ fn create_native_archive(
     container: &str,
     entries: &[Value],
     level: Option<i32>,
+    job: Option<&Job>,
 ) -> AResult<()> {
     let writer = Writer::new()?;
     let handle = writer.handle;
@@ -797,9 +809,15 @@ fn create_native_archive(
         let cdest = path_cstr(destination)?;
         writer.check(sys::archive_write_open_filename(handle, cdest.as_ptr()))?;
         for entry in entries {
+            if job.is_some_and(Job::is_cancelled) {
+                return cancelled();
+            }
             let full_path = str_field(entry, "fullPath");
             if full_path.is_empty() {
                 continue;
+            }
+            if let Some(job) = job {
+                job.set_label(&full_path);
             }
             let directory = item_is_dir(entry);
             let source = str_field(entry, "source");
@@ -836,6 +854,9 @@ fn create_native_archive(
                 writer.check(status)?;
                 let mut buffer = [0u8; 128 * 1024];
                 loop {
+                    if job.is_some_and(Job::is_cancelled) {
+                        return cancelled();
+                    }
                     let count = input
                         .read(&mut buffer)
                         .map_err(|error| ArchiveError::new(error.to_string()))?;
@@ -848,8 +869,14 @@ fn create_native_archive(
                         let detail = ptr_to_string(sys::archive_error_string(handle));
                         return fail(detail);
                     }
+                    if let Some(job) = job {
+                        job.add_done(count as i64);
+                    }
                 }
             }
+        }
+        if job.is_some_and(Job::is_cancelled) {
+            return cancelled();
         }
         writer.check(sys::archive_write_close(handle))?;
     }
@@ -880,7 +907,16 @@ impl Backend for Native {
                 c.format,
                 "zip" | "7z" | "tar" | "tar.gz" | "tar.bz2" | "tar.xz" | "tar.zst"
             ))
-        .then(|| create_native_archive(c.output, c.format, c.container, c.entries, c.level))
+        .then(|| {
+            create_native_archive(
+                c.output,
+                c.format,
+                c.container,
+                c.entries,
+                c.level,
+                c.job,
+            )
+        })
     }
     fn extract(
         &self,

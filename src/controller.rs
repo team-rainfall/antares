@@ -585,7 +585,17 @@ impl ffi::App {
         let request_string = request.to_string();
         let tracks_progress = matches!(
             operation.as_str(),
-            "extract" | "stage" | "read" | "properties" | "benchmark" | "test"
+            "create"
+                | "plan-add"
+                | "add"
+                | "rename"
+                | "delete"
+                | "extract"
+                | "stage"
+                | "read"
+                | "properties"
+                | "benchmark"
+                | "test"
         );
         let token = if tracks_progress {
             let mut state = self.as_mut().rust_mut();
@@ -596,6 +606,11 @@ impl ffi::App {
         };
         if tracks_progress {
             let title = match operation.as_str() {
+                "create" => "main.creating_archive_ellipsis",
+                "plan-add" => "main.checking_for_name_conflicts_ellipsis",
+                "add" => "main.adding_files_ellipsis",
+                "rename" => "main.renaming_ellipsis",
+                "delete" => "main.deleting_ellipsis",
                 "stage" => "main.decompressing_ellipsis",
                 "extract" => "main.extracting_ellipsis",
                 "properties" => "main.reading_properties_ellipsis",

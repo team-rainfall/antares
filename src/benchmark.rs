@@ -92,7 +92,7 @@ impl Sample {
             roots.push((filename, path.to_string_lossy().into_owned(), false));
         }
         Ok(Self {
-            entries: collect_entries_from_roots(&roots),
+            entries: collect_entries_from_roots(&roots, job)?,
             roots,
             hashes,
         })
@@ -110,6 +110,7 @@ impl Sample {
             level: Some(5),
             password: "",
             hidden: false,
+            job: None,
         };
         let start = Instant::now();
         let Some(result) = kind.driver().create(&request) else {
