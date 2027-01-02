@@ -7,6 +7,7 @@
 QString antaresClipboardLocalPaths();
 void antaresSetClipboardPaths(const QString &pathsJson);
 void antaresStartFileDrag(const QString &pathsJson);
+bool antaresOpenFile(const QString &path);
 void antaresInstallTableWheelFilter();
 void antaresInstallLogHandler();
 bool antaresShellThumbnail(const QString &input, const QString &output);

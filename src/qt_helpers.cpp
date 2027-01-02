@@ -3,6 +3,7 @@
 #include <QAbstractFileIconProvider>
 #include <QClipboard>
 #include <QDebug>
+#include <QDesktopServices>
 #include <QDrag>
 #include <QEvent>
 #include <QFile>
@@ -24,6 +25,12 @@
 #include <QVariant>
 #include <QWheelEvent>
 #include <QWindow>
+#ifndef Q_OS_WIN
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusUnixFileDescriptor>
+#include <QUuid>
+#endif
 
 #ifdef Q_OS_WIN
 #ifndef WIN32_LEAN_AND_MEAN
@@ -261,6 +268,40 @@ bool antaresShellIcon(const QString &name, const QString &output)
         return false;
     return pixmap.save(output, "PNG");
 #endif
+}
+
+bool antaresOpenFile(const QString &path)
+{
+#ifndef Q_OS_WIN
+    const bool flatpak =
+        !qEnvironmentVariableIsEmpty("FLATPAK_ID")
+        || QFileInfo::exists(QStringLiteral("/.flatpak-info"));
+    if (flatpak) {
+        QFile file(path);
+        if (file.open(QIODevice::ReadOnly)) {
+            const QString token = QStringLiteral("antares_open_")
+                + QUuid::createUuid().toString(QUuid::WithoutBraces).remove(QLatin1Char('-'));
+            QVariantMap options;
+            options.insert(QStringLiteral("handle_token"), token);
+            QDBusUnixFileDescriptor descriptor(file.handle());
+            QDBusMessage message = QDBusMessage::createMethodCall(
+                QStringLiteral("org.freedesktop.portal.Desktop"),
+                QStringLiteral("/org/freedesktop/portal/desktop"),
+                QStringLiteral("org.freedesktop.portal.OpenURI"),
+                QStringLiteral("OpenFile"));
+            message.setArguments(QVariantList{
+                QString(),
+                QVariant::fromValue(descriptor),
+                QVariant::fromValue(options),
+            });
+            const QDBusMessage reply = QDBusConnection::sessionBus().call(
+                message, QDBus::Block, 5000);
+            if (reply.type() == QDBusMessage::ReplyMessage)
+                return true;
+        }
+    }
+#endif
+    return QDesktopServices::openUrl(QUrl::fromLocalFile(path));
 }
 
 void antaresSetClipboardPaths(const QString &pathsJson)

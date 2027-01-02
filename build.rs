@@ -411,6 +411,7 @@ fn main() {
         .qrc(qrc_path);
     if target_os != "windows" {
         builder = builder.qt_module("Multimedia");
+        builder = builder.qt_module("DBus");
     }
     unsafe {
         builder = builder.cc_builder(|cc| {

@@ -1009,7 +1009,7 @@ ApplicationWindow {
             if (generalSettings.useImageViewer && isImageName(name) && canPreview) {
                 root.viewerStagingDir = response.stagingDirectory || "";
                 imageViewer.openImage(App.file_url(file), name);
-            } else if (!Qt.openUrlExternally(App.file_url(file))) {
+            } else if (!App.open_file(file)) {
                 root.showErrorResponse({ error: t("main.the_system_could_not_open_this_file") }, t("main.could_not_open_item"));
             }
         }, errorTitle);

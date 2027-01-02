@@ -331,6 +331,15 @@ impl TempDir {
         Self::create_in(&std::env::temp_dir(), prefix)
     }
 
+    fn create_staging(prefix: &str) -> AResult<Self> {
+        let root = if in_flatpak_sandbox() {
+            staging_cache_root()?
+        } else {
+            std::env::temp_dir()
+        };
+        Self::create_in(&root, prefix)
+    }
+
     fn path(&self) -> &Path {
         &self.path
     }
@@ -350,6 +359,28 @@ impl Drop for TempDir {
             let _ = fs::remove_dir_all(&self.path);
         }
     }
+}
+
+fn in_flatpak_sandbox() -> bool {
+    std::env::var_os("FLATPAK_ID").is_some() || Path::new("/.flatpak-info").exists()
+}
+
+fn staging_cache_root() -> AResult<PathBuf> {
+    // Flatpak's /tmp is private to the sandbox, so staged files referenced by
+    // the host clipboard, drag-and-drop or xdg-open must live in a location
+    // that is visible outside the sandbox (the app cache directory is).
+    let base = std::env::var_os("XDG_CACHE_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .filter(|value| !value.is_empty())
+                .map(|home| PathBuf::from(home).join(".cache"))
+        })
+        .unwrap_or_else(std::env::temp_dir);
+    let root = base.join("rainfall-antares").join("staging");
+    fs::create_dir_all(&root).map_err(|error| ArchiveError::new(error.to_string()))?;
+    Ok(root)
 }
 
 fn copy_file_with_job(source: &Path, destination: &Path, job: Option<&Job>) -> AResult<()> {
@@ -2163,7 +2194,7 @@ fn run_inner(request: &Value, job: Option<&Job>) -> AResult<Value> {
                 return Ok(make_result(paths));
             }
             if operation == "stage" {
-                let mut staging = TempDir::create_temp("rainfall-antares-")?;
+                let mut staging = TempDir::create_staging("rainfall-antares-")?;
                 let staged = extract(&listing, &items, &staging.path_string(), &password, job)?;
                 staging.keep();
                 let mut response = make_result(staged);
