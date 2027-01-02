@@ -1,8 +1,8 @@
 {
   "application": {
     "name": "Rainfall Antares",
-    "version": "0.1.1",
-    "codename": "Silent Realms",
+    "version": "0.2.0",
+    "codename": "Solitary Seeker",
     "description": "A simple archive manager with unique features.",
     "license": "GPL-3.0-only",
     "copyright": "(c)2026 Team Rainfall,Licensed under GPLv3 License.",

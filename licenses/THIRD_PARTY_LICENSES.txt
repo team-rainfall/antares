@@ -1,5 +1,5 @@
 ================================================================================
-Rainfall Antares 0.1.1
+Rainfall Antares 0.2.0
 ================================================================================
 License: GPL-3.0-only
 Copyright: (c)2026 Team Rainfall,Licensed under GPLv3 License.

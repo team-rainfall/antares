@@ -69,7 +69,7 @@ checksum = "6c7a9e344b352bef7873e51ff425c2f90d5aa2a252db2b84289c93ff30beb3d7"
 
 [[package]]
 name = "antares-backends"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "bzip2-turbo",
  "chrono",
@@ -83,7 +83,7 @@ dependencies = [
 
 [[package]]
 name = "antares-core"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "antares-backends",
  "arcmax",

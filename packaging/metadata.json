@@ -2,8 +2,8 @@
   "id": "io.github.rainfallworks.Antares",
   "name": "Rainfall Antares",
   "binary": "rainfall-antares",
-  "version": "0.1.1",
-  "codename": "Silent Realms",
+  "version": "0.2.0",
+  "codename": "Solitary Seeker",
   "description": "A simple archive manager with unique features.",
   "summary": "A simple archive manager with unique features.",
   "summaryZhCn": "简洁且功能独特的压缩包管理器",
@@ -16,6 +16,6 @@
   "creators": "Created by Hiyama Rika,Muhuai|An",
   "homepage": "https://github.com/team-rainfall/antares",
   "bugtracker": "https://github.com/team-rainfall/antares/issues",
-  "releaseDate": "2027-01-01",
+  "releaseDate": "2027-01-02",
   "keywords": ["archive", "zip", "7z", "rar", "arc", "xp3", "asar", "iso", "wim", "dmg", "tar", "extract", "compress"]
 }
