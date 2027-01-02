@@ -8,7 +8,7 @@ Rainfall Antares is a cross-platform desktop archive manager built with a Rust a
 - Configurable backend priority order; reorder or disable archive backends.
 - Optional compatibility workarounds for unusual archives, such as trailing-slash directory entries and CRC mismatches.
 - Support for browsing, extracting, creating, and editing common archive formats, including ZIP, 7z, ARC, XP3, TAR, and compressed TAR archives.
-- Read-only browsing and extraction for RAR archives, AppImage / SquashFS images, Flatpak single-file bundles, Electron ASAR archives, ISO 9660 / UDF / WIM images, and Apple DMG disk images (UDIF/HFS+).
+- Read-only browsing and extraction for RAR archives, AppImage / SquashFS images, Flatpak single-file bundles, Electron ASAR archives, ISO 9660 / UDF / WIM images, Apple DMG disk images (UDIF/HFS+), LZO- and LRZIP-compressed TAR archives, and CPIO archives (binary, POSIX odc, SVR4 and SVR4 CRC).
 
 ## Build
 

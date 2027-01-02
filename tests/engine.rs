@@ -397,6 +397,141 @@ fn compressed_tar_and_read_only_operations() {
 }
 
 #[test]
+fn lzop_lrzip_and_cpio_formats_are_supported() {
+    fn only(backend: &str) -> Vec<&'static str> {
+        const ALL: [&str; 12] = [
+            "rust-zip",
+            "rust-tar",
+            "sevenz-turbo",
+            "rar-rs",
+            "pigzpp",
+            "arcmax",
+            "xp3",
+            "appimage",
+            "antares",
+            "isomage",
+            "libarchive",
+            "sevenzip",
+        ];
+        ALL.iter().copied().filter(|id| *id != backend).collect()
+    }
+
+    let fx = Fixture::new();
+    for (name, bytes, archive_type, compression) in [
+        (
+            "sample.tar.lzo",
+            &include_bytes!("fixtures/sample.tar.lzo")[..],
+            "Tar archive (lzop-compressed)",
+            "LZOP",
+        ),
+        (
+            "sample-v06.tar.lrz",
+            &include_bytes!("fixtures/sample-v06.tar.lrz")[..],
+            "Tar archive (lrzip-compressed)",
+            "LRZIP",
+        ),
+        (
+            "sample-v07.tar.lrz",
+            &include_bytes!("fixtures/sample-v07.tar.lrz")[..],
+            "Tar archive (lrzip-compressed)",
+            "LRZIP",
+        ),
+    ] {
+        let archive = fx.p(name);
+        fs::write(&archive, bytes).unwrap();
+        let disabled = only("rust-tar");
+        let read = run(json!({
+            "operation": "read", "archive": archive,
+            "backendOrder": ["rust-tar"], "disabledBackends": disabled
+        }));
+        assert!(read.get("error").is_none(), "{name}: {read}");
+        assert!(has_entry(&read, "a.txt"), "{name}: {read}");
+        assert!(has_entry(&read, "data/nested/y.txt"), "{name}: {read}");
+        let default_read = run(json!({"operation": "read", "archive": archive}));
+        assert!(default_read.get("error").is_none(), "{name}: {default_read}");
+        assert!(has_entry(&default_read, "data/x.txt"), "{name}: {default_read}");
+
+        let properties = run(json!({
+            "operation": "properties", "archive": archive,
+            "backendOrder": ["rust-tar"], "disabledBackends": disabled
+        }));
+        assert_eq!(properties["archiveType"], archive_type, "{name}: {properties}");
+        assert_eq!(properties["compression"], compression, "{name}: {properties}");
+        assert_eq!(properties["readOnly"], true, "{name}: {properties}");
+        let tested = run(json!({
+            "operation": "test", "archive": archive,
+            "backendOrder": ["rust-tar"], "disabledBackends": disabled
+        }));
+        assert_eq!(tested["ok"], true, "{name}: {tested}");
+
+        let destination = fx.p(&format!("out-{name}"));
+        fs::create_dir_all(&destination).unwrap();
+        let extracted = run(json!({
+            "operation": "extract", "archive": archive,
+            "backendOrder": ["rust-tar"], "disabledBackends": disabled,
+            "items": read["entries"], "destination": destination
+        }));
+        assert!(extracted.get("error").is_none(), "{name}: {extracted}");
+        assert_eq!(fs::read(Path::new(&destination).join("a.txt")).unwrap(), b"hello world\n");
+        assert_eq!(
+            fs::read(Path::new(&destination).join("data/nested/y.txt")).unwrap(),
+            b"why\n"
+        );
+    }
+
+    for (name, bytes) in [
+        ("sample-bin.cpio", &include_bytes!("fixtures/sample-bin.cpio")[..]),
+        ("sample-odc.cpio", &include_bytes!("fixtures/sample-odc.cpio")[..]),
+        ("sample-newc.cpio", &include_bytes!("fixtures/sample-newc.cpio")[..]),
+        ("sample-crc.cpio", &include_bytes!("fixtures/sample-crc.cpio")[..]),
+    ] {
+        let archive = fx.p(name);
+        fs::write(&archive, bytes).unwrap();
+        let disabled = only("antares");
+        let read = run(json!({
+            "operation": "read", "archive": archive,
+            "backendOrder": ["antares"], "disabledBackends": disabled
+        }));
+        assert!(read.get("error").is_none(), "{name}: {read}");
+        let entry = entries(&read)
+            .into_iter()
+            .find(|entry| entry["fullPath"] == "a.txt")
+            .unwrap_or_else(|| panic!("{name}: {read}"));
+        assert_eq!(entry["mode"], "-rw-r--r--", "{name}: {read}");
+        assert_eq!(entry["size"], 12, "{name}: {read}");
+        assert!(has_entry(&read, "data/nested/y.txt"), "{name}: {read}");
+        let default_read = run(json!({"operation": "read", "archive": archive}));
+        assert!(default_read.get("error").is_none(), "{name}: {default_read}");
+        assert!(has_entry(&default_read, "a.txt"), "{name}: {default_read}");
+
+        let properties = run(json!({
+            "operation": "properties", "archive": archive,
+            "backendOrder": ["antares"], "disabledBackends": disabled
+        }));
+        assert_eq!(properties["archiveType"], "CPIO archive", "{name}: {properties}");
+        let tested = run(json!({
+            "operation": "test", "archive": archive,
+            "backendOrder": ["antares"], "disabledBackends": disabled
+        }));
+        assert_eq!(tested["ok"], true, "{name}: {tested}");
+
+        let destination = fx.p(&format!("out-{name}"));
+        fs::create_dir_all(&destination).unwrap();
+        let extracted = run(json!({
+            "operation": "extract", "archive": archive,
+            "backendOrder": ["antares"], "disabledBackends": disabled,
+            "items": read["entries"], "destination": destination
+        }));
+        assert!(extracted.get("error").is_none(), "{name}: {extracted}");
+        assert_eq!(fs::read(Path::new(&destination).join("a.txt")).unwrap(), b"hello world\n");
+        assert_eq!(
+            fs::read(Path::new(&destination).join("data/nested/y.txt")).unwrap(),
+            b"why\n"
+        );
+    }
+}
+
+#[test]
 fn archive_properties_match_ark_dialog_fields() {
     let fx = Fixture::new();
     let compressed = fx.p("props.tar.gz");

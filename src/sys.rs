@@ -33,6 +33,7 @@ pub const ARCHIVE_FILTER_COMPRESS: c_int = 3;
 pub const ARCHIVE_FILTER_LZMA: c_int = 5;
 pub const ARCHIVE_FILTER_XZ: c_int = 6;
 pub const ARCHIVE_FILTER_LZIP: c_int = 9;
+pub const ARCHIVE_FILTER_LRZIP: c_int = 10;
 pub const ARCHIVE_FILTER_LZOP: c_int = 11;
 pub const ARCHIVE_FILTER_GRZIP: c_int = 12;
 pub const ARCHIVE_FILTER_LZ4: c_int = 13;

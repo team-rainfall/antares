@@ -1,4 +1,45 @@
 use super::*;
+use std::io::Cursor;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TarCompression {
+    None,
+    Gzip,
+    Lzop,
+    Lrzip,
+}
+
+impl TarCompression {
+    fn is_compressed(self) -> bool {
+        !matches!(self, Self::None)
+    }
+
+    fn type_name(self) -> &'static str {
+        if self.is_compressed() {
+            ""
+        } else {
+            "tar"
+        }
+    }
+
+    fn method(self) -> &'static str {
+        match self {
+            Self::None => "Store",
+            Self::Gzip => "GZip",
+            Self::Lzop => "LZOP",
+            Self::Lrzip => "LRZIP",
+        }
+    }
+
+    fn filter_code(self) -> c_int {
+        match self {
+            Self::None => sys::ARCHIVE_FILTER_NONE,
+            Self::Gzip => sys::ARCHIVE_FILTER_GZIP,
+            Self::Lzop => sys::ARCHIVE_FILTER_LZOP,
+            Self::Lrzip => sys::ARCHIVE_FILTER_LRZIP,
+        }
+    }
+}
 
 fn parse_tar_octal(field: &[u8]) -> Option<u64> {
     if field.first().map_or(false, |byte| byte & 0x80 != 0) {
@@ -135,53 +176,58 @@ fn tar_next_header<R: Read + ?Sized>(reader: &mut R) -> AResult<Option<TarHeader
     }
 }
 
-fn open_tar_reader(path: &str) -> AResult<(Box<dyn Read>, bool)> {
+fn open_tar_reader(
+    path: &str,
+    job: Option<&Job>,
+) -> AResult<(Box<dyn Read>, TarCompression)> {
     let mut file = open_source(path)?;
-    let mut magic = [0u8; 2];
+    let mut magic = [0u8; 9];
     let count = file
         .read(&mut magic)
         .map_err(|error| ArchiveError::new(error.to_string()))?;
     if file.seek(SeekFrom::Start(0)).is_err() {
         return fail("archive.could_not_read_the_archive_contents");
     }
-    let gzip = count >= 2 && magic == [0x1f, 0x8b];
-    if gzip {
-        Ok((Box::new(flate2::read::GzDecoder::new(file)), true))
-    } else {
-        Ok((Box::new(file), false))
+    let magic = &magic[..count];
+    if magic.starts_with(&[0x1f, 0x8b]) {
+        return Ok((
+            Box::new(flate2::read::GzDecoder::new(file)),
+            TarCompression::Gzip,
+        ));
     }
+    if antares_backends::is_lzop(magic) || antares_backends::is_lrzip(magic) {
+        let mut data = Vec::new();
+        file.read_to_end(&mut data)
+            .map_err(|error| ArchiveError::new(error.to_string()))?;
+        let crate_job = job.map(|job| job as &dyn antares_backends::Job);
+        if antares_backends::is_lzop(magic) {
+            let decoded = antares_backends::decompress_lzop(&data, crate_job)?;
+            return Ok((Box::new(Cursor::new(decoded)), TarCompression::Lzop));
+        }
+        let decoded = antares_backends::decompress_lrzip(&data, crate_job)?;
+        return Ok((Box::new(Cursor::new(decoded)), TarCompression::Lrzip));
+    }
+    Ok((Box::new(file), TarCompression::None))
 }
 
 fn list_rust_tar(path: &str, job: Option<&Job>) -> AResult<Listing> {
-    let (reader, gzip) = open_tar_reader(path)?;
-    list_stream(path, reader, gzip, job)
+    let (reader, compression) = open_tar_reader(path, job)?;
+    list_stream(path, reader, compression, job)
 }
 pub(super) fn list_stream(
     path: &str,
     mut reader: impl Read,
-    gzip: bool,
+    compression: TarCompression,
     job: Option<&Job>,
 ) -> AResult<Listing> {
     let current_behavior = behavior();
     let mut result = Listing {
         source: path.to_string(),
-        type_: if gzip {
-            String::new()
-        } else {
-            "tar".to_string()
-        },
+        type_: compression.type_name().to_string(),
         format_code: sys::ARCHIVE_FORMAT_TAR,
-        filter_code: if gzip {
-            sys::ARCHIVE_FILTER_GZIP
-        } else {
-            sys::ARCHIVE_FILTER_NONE
-        },
+        filter_code: compression.filter_code(),
         backend: BackendKind::RustTar,
-        method: if gzip {
-            "GZip".to_string()
-        } else {
-            "Store".to_string()
-        },
+        method: compression.method().to_string(),
         ..Default::default()
     };
     let mut saw_header = false;
@@ -222,11 +268,7 @@ pub(super) fn list_stream(
                 map.insert("crc32".to_string(), Value::String(String::new()));
                 map.insert(
                     "method".to_string(),
-                    Value::String(if gzip {
-                        "GZip".to_string()
-                    } else {
-                        "Store".to_string()
-                    }),
+                    Value::String(compression.method().to_string()),
                 );
                 map.insert(
                     "mode".to_string(),
@@ -265,7 +307,7 @@ pub(super) fn list_stream(
             let count = file.read(&mut probe).unwrap_or(0);
             count == 512 && probe.iter().all(|byte| *byte == 0)
         };
-        if !empty_valid && !gzip {
+        if !empty_valid && !compression.is_compressed() {
             return Err(ArchiveError::unsupported(
                 "archive.no_valid_archive_was_recognized",
             ));
@@ -280,7 +322,7 @@ fn extract_rust_tar(
     destination: &str,
     job: Option<&Job>,
 ) -> AResult<()> {
-    let (reader, _) = open_tar_reader(&listing.source)?;
+    let (reader, _) = open_tar_reader(&listing.source, job)?;
     extract_stream(reader, listing, items, destination, job)
 }
 pub(super) fn extract_stream(

@@ -286,6 +286,13 @@ fn mime_type_for(path: &str) -> &'static str {
         (".txz", "application/x-xz-compressed-tar"),
         (".tar.zst", "application/x-zstd-compressed-tar"),
         (".tzst", "application/x-zstd-compressed-tar"),
+        (".tar.lzo", "application/x-tzo"),
+        (".tzo", "application/x-tzo"),
+        (".tar.lrz", "application/x-lrzip-compressed-tar"),
+        (".tlrz", "application/x-lrzip-compressed-tar"),
+        (".bcpio", "application/x-bcpio"),
+        (".sv4cpio", "application/x-sv4cpio"),
+        (".sv4crc", "application/x-sv4crc"),
     ] {
         if lower.ends_with(suffix) {
             return mime;
@@ -312,6 +319,14 @@ fn mime_type_for(path: &str) -> &'static str {
         "zst" | "tzst" => "application/zstd",
         "lzma" => "application/x-lzma",
         "lz4" => "application/x-lz4",
+        "lzo" => "application/x-lzop",
+        "lrz" => "application/x-lrzip",
+        "cpio" => "application/x-cpio",
+        "bcpio" => "application/x-bcpio",
+        "sv4cpio" => "application/x-sv4cpio",
+        "sv4crc" => "application/x-sv4crc",
+        "tzo" => "application/x-tzo",
+        "tlrz" => "application/x-lrzip-compressed-tar",
         _ => {
             if lower.ends_with(".tar.gz") || lower.ends_with(".tar.bz2") || lower.ends_with(".tar.xz") || lower.ends_with(".tar.zst") {
                 "application/x-compressed-tar"
@@ -844,3 +859,24 @@ pub fn show_startup_error() {
     ffi::antares_show_startup_error();
 }
 
+#[cfg(test)]
+mod tests {
+    use super::mime_type_for;
+
+    #[test]
+    fn maps_legacy_archive_mime_types() {
+        for (path, mime) in [
+            ("archive.tzo", "application/x-tzo"),
+            ("archive.tar.lzo", "application/x-tzo"),
+            ("archive.tar.lrz", "application/x-lrzip-compressed-tar"),
+            ("archive.tlrz", "application/x-lrzip-compressed-tar"),
+            ("archive.lrz", "application/x-lrzip"),
+            ("archive.bcpio", "application/x-bcpio"),
+            ("archive.sv4cpio", "application/x-sv4cpio"),
+            ("archive.sv4crc", "application/x-sv4crc"),
+            ("archive.cpio", "application/x-cpio"),
+        ] {
+            assert_eq!(mime_type_for(path), mime, "{path}");
+        }
+    }
+}

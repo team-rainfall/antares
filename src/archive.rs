@@ -1727,6 +1727,7 @@ fn filter_label(code: c_int) -> Option<&'static str> {
         sys::ARCHIVE_FILTER_LZ4 => Some("LZ4"),
         sys::ARCHIVE_FILTER_LZIP => Some("Lzip"),
         sys::ARCHIVE_FILTER_COMPRESS => Some("Compress"),
+        sys::ARCHIVE_FILTER_LRZIP => Some("LRZIP"),
         sys::ARCHIVE_FILTER_LZOP => Some("LZOP"),
         sys::ARCHIVE_FILTER_GRZIP => Some("GRZip"),
         _ => None,
@@ -1818,6 +1819,8 @@ fn archive_type_description(listing: &Listing) -> String {
             sys::ARCHIVE_FILTER_LZMA => Some("lzma-compressed"),
             sys::ARCHIVE_FILTER_COMPRESS => Some("compress-compressed"),
             sys::ARCHIVE_FILTER_LZ4 => Some("lz4-compressed"),
+            sys::ARCHIVE_FILTER_LRZIP => Some("lrzip-compressed"),
+            sys::ARCHIVE_FILTER_LZOP => Some("lzop-compressed"),
             _ => None,
         };
         if let Some(suffix) = suffix {

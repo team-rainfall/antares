@@ -1,8 +1,9 @@
 //! Antares' self-implemented archive backends.
 //!
 //! This crate contains the format implementations for electron ASAR archives,
-//! read-only Flatpak OSTree bundles, and Apple DMG/HFS+ disk images. Backend
-//! registration and ordering remain in `antares-core`.
+//! read-only Flatpak OSTree bundles, CPIO archives, Apple DMG/HFS+ disk images,
+//! and the LZOP/LRZIP decompression filters used for compressed TAR archives.
+//! Backend registration and ordering remain in `antares-core`.
 
 use serde_json::{json, Value};
 use std::fs::{self, File};
@@ -12,10 +13,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 mod asar;
+mod compressed;
+mod cpio;
 mod dmg;
 mod flatpak;
 
 pub use asar::Asar;
+pub use compressed::{decompress_lrzip, decompress_lzop, is_lrzip, is_lzop};
 pub use flatpak::Flatpak;
 
 #[derive(Debug, Clone)]
@@ -334,13 +338,16 @@ fn read_header(path: &str) -> AResult<([u8; 8], usize)> {
 
 /// Whether the registered Antares backend recognizes the file.
 pub fn accepts_file(path: &str, header: &[u8], multipart: bool) -> bool {
-    if flatpak::Flatpak.accepts(header, multipart) || asar::Asar.accepts(header, multipart) {
+    if flatpak::Flatpak.accepts(header, multipart)
+        || asar::Asar.accepts(header, multipart)
+        || cpio::Cpio.accepts(header, multipart)
+    {
         return true;
     }
     !multipart && dmg::is_dmg(path)
 }
 
-/// List an ASAR, Flatpak or DMG archive.
+/// List an ASAR, Flatpak, CPIO or DMG archive.
 pub fn list(path: &str, password: &str, job: Option<&dyn Job>) -> AResult<Listing> {
     let (header, count) = read_header(path)?;
     let header = &header[..count];
@@ -350,6 +357,9 @@ pub fn list(path: &str, password: &str, job: Option<&dyn Job>) -> AResult<Listin
     if asar::Asar.accepts(header, false) {
         return asar::Asar.list(path, password, job);
     }
+    if cpio::Cpio.accepts(header, false) {
+        return cpio::Cpio.list(path, password, job);
+    }
     if dmg::is_dmg(path) {
         return dmg::list(path, job);
     }
@@ -358,7 +368,7 @@ pub fn list(path: &str, password: &str, job: Option<&dyn Job>) -> AResult<Listin
     ))
 }
 
-/// Extract selected entries from a listed ASAR, Flatpak or DMG archive.
+/// Extract selected entries from a listed ASAR, Flatpak, CPIO or DMG archive.
 pub fn extract(
     type_: &str,
     source: &str,
@@ -375,6 +385,7 @@ pub fn extract(
     match type_ {
         "asar" => asar::Asar.extract(&listing, items, destination, password, job),
         "flatpak" => flatpak::Flatpak.extract(&listing, items, destination, password, job),
+        "cpio" => cpio::Cpio.extract(&listing, items, destination, password, job),
         "dmg" => dmg::extract(&listing, items, destination, job),
         _ => Err(ArchiveError::unsupported(
             "archive.could_not_read_the_archive_contents",

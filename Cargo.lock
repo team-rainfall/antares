@@ -72,10 +72,12 @@ name = "antares-backends"
 version = "0.1.1"
 dependencies = [
  "bzip2-turbo",
+ "chrono",
  "flate2",
  "isomage",
  "liblzma",
  "ostrya-gvariant",
+ "rust-lzo1x",
  "serde_json",
 ]
 
@@ -1504,6 +1506,12 @@ checksum = "bf191ab1b954757cb5bb7f366e17d80daaa06010f1fdde7a3a7db052c1ecd1a8"
 dependencies = [
  "libc",
 ]
+
+[[package]]
+name = "rust-lzo1x"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3c3370b82fff528e845c5dda4cb6ffc50db9a0a7dd52fb95066df74d242ac75a"
 
 [[package]]
 name = "rustversion"

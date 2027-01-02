@@ -205,7 +205,7 @@ impl Backend for Pigzpp {
             return rust_zip::pigzpp_listing(path, job, MEMBER_LIMIT);
         }
         decode(path, job, |reader| {
-            tar::list_stream(path, reader, true, job)
+            tar::list_stream(path, reader, tar::TarCompression::Gzip, job)
         })
     }
     fn extract(
