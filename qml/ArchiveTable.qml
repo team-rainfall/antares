@@ -31,6 +31,7 @@ Item {
     property color highlightColor: palette.highlight
     property color highlightTextColor: palette.highlightedText
     property color borderColor: palette.mid
+    property color hoverColor: palette.midlight
     readonly property real scaleFactor: Math.max(0.5, Math.min(2.5, tableScale))
     readonly property int rowHeight: Math.max(18, Math.round(28 * scaleFactor))
     readonly property int headerHeight: Math.max(18, Math.round(28 * scaleFactor))
@@ -535,6 +536,15 @@ Item {
                         anchors.fill: parent
                         color: headerMouse.containsMouse ? palette.midlight : "transparent"
                     }
+                    Rectangle {
+                        visible: headerCell.columnIndex < table.columnKeys.length - 1
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 1
+                        height: Math.max(8, parent.height - Math.round(10 * table.scaleFactor))
+                        color: table.borderColor
+                        opacity: 0.65
+                    }
                     Text {
                         anchors.fill: parent
                         anchors.leftMargin: table.cellTextMargin
@@ -642,6 +652,7 @@ Item {
             height: table.rowHeight
             color: {
                 if (selected) return table.highlightColor;
+                if (rowMouse.containsMouse) return table.hoverColor;
                 return index % 2 === 0 ? table.baseColor : table.alternateColor;
             }
 
@@ -737,8 +748,10 @@ Item {
             }
 
             MouseArea {
+                id: rowMouse
                 anchors.fill: parent
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
+                hoverEnabled: true
                 preventStealing: true
                 property bool dragSelecting: false
                 property bool dragOutStarted: false
