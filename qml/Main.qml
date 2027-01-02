@@ -48,7 +48,11 @@ ApplicationWindow {
     property real tableScale: 1.0
     property string viewMode: "normal"
     readonly property bool treeView: viewMode === "tree"
+    property bool treeSearchVisible: false
     property var treeExpanded: ({})
+    onViewModeChanged: {
+        if (viewMode === "tree") setTreeSearchVisible(false);
+    }
     property bool showProgressDetails: true
     property bool foldersFirst: true
     property bool mergeDirectoryChains: false
@@ -730,6 +734,29 @@ ApplicationWindow {
         showInformationPanel = !showInformationPanel;
         generalSettings.showInformationPanel = showInformationPanel;
     }
+    function setTreeSearchVisible(visible) {
+        treeSearchVisible = visible && root.treeView;
+        if (treeSearchVisible) {
+            Qt.callLater(function() {
+                searchField.forceActiveFocus();
+                searchField.selectAll();
+            });
+        } else if (root.treeView && searchField.text.length > 0) {
+            searchField.text = "";
+            root.searchText = "";
+        }
+    }
+    function toggleTreeSearch() {
+        setTreeSearchVisible(!treeSearchVisible);
+    }
+    function focusSearch() {
+        if (root.treeView) {
+            setTreeSearchVisible(true);
+            return;
+        }
+        searchField.forceActiveFocus();
+        searchField.selectAll();
+    }
 
     Component.onCompleted: {
         loadSettings();
@@ -1405,11 +1432,8 @@ ApplicationWindow {
             MenuItem { action: benchmarkAction }
         }
         Menu {
-            title: I18n.m("main.preferences", "P")
+            title: I18n.m("main.more", "M")
             MenuItem { action: settingsAction }
-        }
-        Menu {
-            title: I18n.m("main.help", "H")
             MenuItem { action: aboutAction }
         }
     }
@@ -1435,15 +1459,6 @@ ApplicationWindow {
                     display: AbstractButton.TextBesideIcon
                     enabled: App.archive !== "" && !App.busy
                     onClicked: root.queryExtractAll()
-                }
-                ToolButton {
-                    text: I18n.m("main.test_archive", "T")
-                    icon.name: I18n.themeIcon("dialog-ok-apply")
-                    icon.source: "qrc:/icons/test.svg"
-                    icon.color: palette.buttonText
-                    display: AbstractButton.TextBesideIcon
-                    enabled: App.archive !== "" && !App.busy
-                    onClicked: root.testArchive()
                 }
                 ToolButton {
                     text: I18n.m("wizard.add_files_ellipsis", "A")
@@ -1473,6 +1488,15 @@ ApplicationWindow {
                     onClicked: root.deleteSelection()
                 }
                 Item { Layout.fillWidth: true }
+                ToolButton {
+                    visible: root.treeView
+                    text: I18n.m("main.search", "S")
+                    icon.name: I18n.themeIcon("edit-find")
+                    icon.source: "qrc:/icons/search.svg"
+                    icon.color: palette.buttonText
+                    display: AbstractButton.TextBesideIcon
+                    onClicked: root.toggleTreeSearch()
+                }
             }
         }
 
@@ -1542,6 +1566,7 @@ ApplicationWindow {
                 Layout.fillHeight: true
 
                 RowLayout {
+                    visible: !root.treeView || root.treeSearchVisible
                     Layout.fillWidth: true
                     Layout.leftMargin: 6
                     Layout.rightMargin: 6
@@ -1549,6 +1574,7 @@ ApplicationWindow {
                     spacing: 4
 
                     ToolButton {
+                        visible: !root.treeView
                         icon.name: I18n.themeIcon("go-previous")
                         icon.source: "qrc:/icons/back.svg"
                         icon.color: palette.buttonText
@@ -1558,6 +1584,7 @@ ApplicationWindow {
                         onClicked: root.parentPath()
                     }
                     Flickable {
+                        visible: !root.treeView
                         Layout.fillWidth: true
                         Layout.preferredHeight: 30
                         clip: true
@@ -1612,6 +1639,10 @@ ApplicationWindow {
                                 }
                             }
                         }
+                    }
+                    Item {
+                        visible: root.treeView
+                        Layout.fillWidth: true
                     }
                     TextField {
                         id: searchField
@@ -1904,7 +1935,7 @@ ApplicationWindow {
     // ------------------------------------------------------------------
     // Keyboard shortcuts and file drop target
     // ------------------------------------------------------------------
-    Shortcut { sequences: [StandardKey.Find]; enabled: App.archive !== ""; onActivated: { searchField.forceActiveFocus(); searchField.selectAll(); } }
+    Shortcut { sequences: [StandardKey.Find]; enabled: App.archive !== ""; onActivated: root.focusSearch() }
     Shortcut { sequences: [StandardKey.Refresh]; enabled: false; onActivated: {} }
     Shortcut { sequence: "Backspace"; enabled: App.archive !== "" && root.currentPath.length > 0 && !App.busy; onActivated: root.parentPath() }
 

@@ -444,6 +444,14 @@
             <translation>偏好設定</translation>
         </message>
         <message>
+            <source>main.more</source>
+            <translation>更多</translation>
+        </message>
+        <message>
+            <source>main.search</source>
+            <translation>搜尋</translation>
+        </message>
+        <message>
             <source>main.settings_ellipsis</source>
             <translation>設定…</translation>
         </message>

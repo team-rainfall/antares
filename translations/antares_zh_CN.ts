@@ -444,6 +444,14 @@
             <translation>首选项</translation>
         </message>
         <message>
+            <source>main.more</source>
+            <translation>更多</translation>
+        </message>
+        <message>
+            <source>main.search</source>
+            <translation>搜索</translation>
+        </message>
+        <message>
             <source>main.settings_ellipsis</source>
             <translation>设置…</translation>
         </message>

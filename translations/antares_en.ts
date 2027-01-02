@@ -444,6 +444,14 @@
             <translation>Preferences</translation>
         </message>
         <message>
+            <source>main.more</source>
+            <translation>More</translation>
+        </message>
+        <message>
+            <source>main.search</source>
+            <translation>Search</translation>
+        </message>
+        <message>
             <source>main.settings_ellipsis</source>
             <translation>Settings…</translation>
         </message>
